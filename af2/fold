@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# metal/af2/fold <out.pdb> <flags>: cuda/ef2/fold's interface over the native Metal binary
-set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-out="$1"; shift
-args=()
-for a in "$@"; do [ "$a" = "--" ] || args+=("$a"); done
-[ -x "$here/../cf-af2" ] || bash "$here/../build.sh" af2 >&2
-exec "$here/../cf-af2" --out="$out" "${args[@]}"

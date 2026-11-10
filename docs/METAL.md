@@ -8,7 +8,7 @@ arithmetic is chosen for Apple's GPUs (8 x 8 simdgroup matrices, unified memory,
 ```
 bash metal/build.sh af3 af2 ef2                # -> cf-<port>; only the command-line tools needed
 ./cf-af3 --out=6mrr.pdb --model=boltz2 --sequence=GWSTELEKHREEL...
-metal/ef2/fold 6mrr.pdb --sequence=GWSTELEKHREEL...    # cuda/<port>/fold's interface
+./cf-ef2 --out=6mrr.pdb --sequence=GWSTELEKHREEL...
 bash python/build_wheel_macos.sh               # the macosx_13_0_arm64 wheel: `pip install localfold` on a Mac
 ```
 
@@ -140,7 +140,7 @@ python3 tools/export_esmc_model.py --esmc <abs>/ESMC-6B --esmfold2 <abs>/ESMFold
 python3 tools/quantize_af3.py --source <abs>/model-esmc-6b-fast-f32 --out <abs>/model-esmc-6b-fast-int3 --bits 3 --group 128
 python3 tools/export_esmfold2_trunk.py --esmfold2 <abs>/ESMFold2-Fast --confidence <abs>/ESMFold2-Fast/model.safetensors \
     --out <abs>/model-esmfold2-fast-f32 && python3 tools/quantize_af3.py --source <abs>/model-esmfold2-fast-f32 --out <abs>/model-esmfold2-fast-int5
-metal/ef2/fold out.pdb --model=ef2-fast --sequence=... --weights-dir=<dir>
+./cf-ef2 --out=out.pdb --model=ef2-fast --sequence=... --weights-dir=<dir>
 ```
 
 `--model=ef2-fast` (cuda/featurise/fetch.h) reads `<dir>/model-esmfold2-fast-f32` and `<dir>/model-esmc-6b-int8` by
