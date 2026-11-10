@@ -2,9 +2,9 @@
 // trunk (4 MSA layers, 48 triangle-multiplication blocks, 4 passes), the distogram, and the dual-stream denoiser under
 // its EDM sampler. cuda/bioemu2 is the reading; the weights are af3-any-model's int8 blob read as the page's bundle, or that bundle.
 //
-//   bioemu2 --job=<job.json> | --sequence=<SEQ> [--out=fold.pdb] [...]   the weights fetched, the input
+//   cf-bioemu2 --job=<job.json> | --sequence=<SEQ> [--out=fold.pdb] [...]   the weights fetched, the input
 //       featurised in this process, the fold (cuda/featurise/standalone.h - every port's command line)
-//   bioemu2 <input dir> (--weights=<af3am-bioemu2> | --bundle=<model-bioemu2-int5>) [--oracle=<dir>]
+//   cf-bioemu2 <input dir> (--weights=<af3am-bioemu2> | --bundle=<model-bioemu2-int5>) [--oracle=<dir>]
 //       [--out=fold.pdb] [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32] [--profile]
 // <input dir> is cuda/featurise's bioemu2-featurise output; its mode (structure, equilibrium, propagation) is the input's.
 // --weights is af3-any-model's int8 blob - what fetch.h fetches, cuda/bioemu2 and the worker fold with - read as the
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
 
 int foldMain(int argc, char** argv) {
   if (argc < 2 || !strncmp(argv[1], "--", 2)) {
-    fprintf(stderr, "usage: bioemu2 <input dir> --bundle=<model-bioemu2-int5> [--oracle=<dir>] [--out=fold.pdb]"
+    fprintf(stderr, "usage: cf-bioemu2 <input dir> --bundle=<model-bioemu2-int5> [--oracle=<dir>] [--out=fold.pdb]"
                     " [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32] [--profile]\n");
     return 1;
   }

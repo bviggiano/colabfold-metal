@@ -1,5 +1,5 @@
 // metal/bench: GEMM arms timed against each other, interleaved (this laptop's clock drifts over minutes).
-//   metal/bench/bench <out> <rows> <in> [arms: EP bits, comma-separated, default 0,64; 1000 + B a K step of B;
+//   ./cf-bench <out> <rows> <in> [arms: EP bits, comma-separated, default 0,64; 1000 + B a K step of B;
 //                               100000 + R * 1000 + C an R x C tile; 1000000 the matrix units' GEMM, + R * 1000 + C
 //                               its R x C tile]
 //                               [types: hhh|hhf|fhf]
@@ -129,7 +129,7 @@ int main(int argc, char** argv) {
   if (argc > 1 && !strcmp(argv[1], "peak")) { setSource("bench", PORT_SOURCE); return peakBench(argc, argv); }
   if (argc > 1 && !strcmp(argv[1], "attn")) { setSource("bench", PORT_SOURCE); return attnBench(argc, argv); }
   if (argc > 1 && !strcmp(argv[1], "ln")) { setSource("bench", PORT_SOURCE); return lnBench(argc, argv); }
-  if (argc < 4) { fprintf(stderr, "usage: bench <out> <rows> <in> [arms] [hhh|hhf|fhf] [reps]\n"); return 1; }
+  if (argc < 4) { fprintf(stderr, "usage: cf-bench <out> <rows> <in> [arms] [hhh|hhf|fhf] [reps]\n"); return 1; }
   setSource("bench", PORT_SOURCE);
   int out = atoi(argv[1]); size_t rows = strtoull(argv[2], nullptr, 10); int in = atoi(argv[3]);
   std::vector<int> arms;

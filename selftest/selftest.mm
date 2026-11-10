@@ -1,5 +1,5 @@
 // metal/core's self-test: the GEMM (every operand layout, the precisions, batches, the fused epilogues) and the
-// LayerNorm against the host, in double. `bash metal/build.sh selftest && metal/selftest/selftest`
+// LayerNorm against the host, in double. `bash metal/build.sh selftest && ./cf-selftest`
 #include "core.h"
 #include <cmath>
 #include <random>

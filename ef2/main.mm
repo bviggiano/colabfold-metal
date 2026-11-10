@@ -1,8 +1,8 @@
-// ef2 on Metal: ESMFold2 (ef2-fast-600m, ef2-fast-300m) natively - ESM-C and its shim, the inputs
+// cf-ef2 on Metal: ESMFold2 (ef2-fast-600m, ef2-fast-300m) natively - ESM-C and its shim, the inputs
 // embedder, z_init and the pair trunk, the contact map, the diffusion sampler and the confidence head - over
-// cuda/featurise's input (the same featuriser, compiled in: `ef2 --job=... --out=...`).
+// cuda/featurise's input (the same featuriser, compiled in: `cf-ef2 --job=... --out=...`).
 //
-//   ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb] [--seed=N] [--steps=N]
+//   cf-ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb] [--seed=N] [--steps=N]
 #include "ef2.h"
 #include "host.h"
 #include "standalone_api.h"
@@ -198,7 +198,7 @@ int foldInput(const Opts& o) {
 
 bool DETACH = false;
 int foldMain(int argc, char** argv) {
-  if (argc < 2) { fprintf(stderr, "usage: ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb]\n"); return 1; }
+  if (argc < 2) { fprintf(stderr, "usage: cf-ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb]\n"); return 1; }
   std::string foldBundle, esmcBundle, serveDir;
   bool waitInput = false;
   Opts o; o.dir = argv[1];

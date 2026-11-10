@@ -1969,7 +1969,7 @@ kernel void lf_attention_tensor3(constant AttnArgs& a [[buffer(0)]], uint3 tg [[
 }
 // (instantiated on first use: lf_attention_tensor3<D, QS, KT, QBIAS>, host name gemmt_attn3[q]_<D>_<QS>x<KT>)
 
-// The matrix units' issue ceiling (bench peak): operands in threadgroup memory, R products a threadgroup - over
+// The matrix units' issue ceiling (cf-bench peak): operands in threadgroup memory, R products a threadgroup - over
 // four simdgroups (lf_mm_peak) or one each (lf_mm_peak1). On the M5 (8-core GPU): 12.3-12.6 TFLOP/s from 32 x 128 x 64 up,
 // half or float accumulators; a simdgroup's own 16 x 64 x 32 12.4 - the GEMMs' 10-11 and attention's products 9.3 are
 // against this

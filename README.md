@@ -1,29 +1,30 @@
 # colabfold-metal
 
 Protein structure prediction on a Mac's own GPU: AlphaFold 2, AlphaFold 3 and the models built on it, ESMFold2,
-BioEmu2 and RFD4-Proteina, written natively for Metal on Apple silicon. Each is one command. You give it a
-sequence or an AlphaFold 3 job file and it writes a structure with its confidence scores. It downloads the weights
-the first time and featurises the input in the same process. Nothing else needs installing: no Python, no Node, no
-PyTorch or JAX.
+BioEmu2 and RFD4-Proteina, written natively for Metal on Apple silicon. Each model is one command at the top of
+the checkout (`./cf-af3`, `./cf-af2`, `./cf-ef2`, ...). You give it a sequence or an AlphaFold 3 job file and it
+writes a structure with its confidence scores. It downloads the weights the first time and featurises the input in
+the same process. Nothing else needs installing: no Python, no Node, no PyTorch or JAX.
 
-These are the Apple backends of [LocalFold](https://github.com/sokrypton/localfold). Its `localfold serve` runs
-LocalFold's page on your Mac and folds through them. This repository also stands alone. It is the Apple twin of
+These are the Apple backends of [LocalFold](https://github.com/sokrypton/localfold): its local server runs LocalFold's
+page on your Mac and folds through them. This repository also stands alone. It is the Apple twin of
 [colabfold-cuda](https://github.com/sokrypton/colabfold-cuda): the same models, inputs, weights and outputs, with
 the arithmetic chosen for Apple's GPUs rather than translated from CUDA.
 
 ## What is here
 
-| Folder | What it runs | Command |
+| Command | What it runs | Source |
 |---|---|---|
-| `af3/` | AlphaFold 3 and eight models built on it: Boltz-2, Chai-1 (with its ESM2 3B), Protenix-2, IntelliFold-2, RoseTTAFold3, OpenDDE, OpenBind-0, Mol-1 | `af3/af3` |
-| `af2/` | AlphaFold 2: the five monomer models and the five multimer models | `af2/af2` |
-| `ef2/` | ESMFold2: a fold from the sequence alone, no alignment | `ef2/ef2` |
-| `bioemu2/` | BioEmu2: an ensemble of structures rather than one | `bioemu2/bioemu2` |
-| `rfd4p/` | RFD4-Proteina, a design model | `rfd4p/rfd4p` |
-| `core/` | What every port is written against: the device, memory, the GEMM and flash attention on Apple's 8 x 8 matrix units, the weight decoders | |
-| `cpp/` | The featurisers (a job JSON in, each port's input out), the weight fetcher, and host C++ shared with colabfold-cuda | |
-| `bench/`, `selftest/` | The GEMM speed gate, and the core's own tests | |
+| `./cf-af3` | AlphaFold 3 and eight models built on it: Boltz-2, Chai-1 (with its ESM2 3B), Protenix-2, IntelliFold-2, RoseTTAFold3, OpenDDE, OpenBind-0, Mol-1 | `af3/` |
+| `./cf-af2` | AlphaFold 2: the five monomer models and the five multimer models | `af2/` |
+| `./cf-ef2` | ESMFold2: a fold from the sequence alone, no alignment | `ef2/` |
+| `./cf-bioemu2` | BioEmu2: an ensemble of structures rather than one | `bioemu2/` |
+| `./cf-rfd4p` | RFD4-Proteina, a design model | `rfd4p/` |
+| `./cf-bench`, `./cf-selftest` | The GEMM speed gate's benchmark, and the core's own tests | `bench/`, `selftest/` |
+| | What every port is written against: the device, memory, the GEMM and flash attention on Apple's 8 x 8 matrix units, the weight decoders | `core/` |
+| | The featurisers (a job JSON in, each port's input out), the weight fetcher, and host C++ shared with colabfold-cuda | `cpp/` |
 
+The commands are built into the top of the checkout. Each folder holds a port's source and its gate (`gate.py`).
 [`docs/METAL.md`](docs/METAL.md) is the full record: the layout, the gates, how fast, memory, and the traps that each
 cost time.
 
@@ -39,8 +40,8 @@ cost time.
 ```
 git clone https://github.com/sokrypton/colabfold-metal
 cd colabfold-metal
-bash build.sh featurise af3 af2 ef2     # the featurisers and the three folding ports
-bash build.sh bioemu2 rfd4p             # any others, by name
+bash build.sh featurise af3 af2 ef2     # the featurisers, ./cf-af3, ./cf-af2 and ./cf-ef2
+bash build.sh bioemu2 rfd4p             # any others, by name: ./cf-bioemu2, ./cf-rfd4p
 ```
 
 The kernels are Metal source compiled when a binary first runs. The ones a run used are listed in
@@ -49,10 +50,10 @@ The kernels are Metal source compiled when a binary first runs. The ones a run u
 ## Your first fold
 
 ```
-af3/af3 --job=fixtures/af3-jobs/kras_g12c_sotorasib.json --out=kras.pdb
-af3/af3 --sequence=GWSTELEKHREELKEFLKKEGITNVEIRIDNGRLEVRVEGGTERLKRFLEELRQKLEKKGYTVDIKIE \
-                  --model=boltz2 --out=6mrr.pdb
-ef2/fold 6mrr-ef2.pdb --sequence=GWSTELEKHREEL...
+./cf-af3 --job=fixtures/af3-jobs/kras_g12c_sotorasib.json --out=kras.pdb
+./cf-af3 --sequence=GWSTELEKHREELKEFLKKEGITNVEIRIDNGRLEVRVEGGTERLKRFLEELRQKLEKKGYTVDIKIE \
+         --model=boltz2 --out=6mrr.pdb
+./cf-ef2 --sequence=GWSTELEKHREEL... --out=6mrr-ef2.pdb
 ```
 
 The binaries take the same flags as colabfold-cuda's (`--help` lists them) and write the same files: the structure,

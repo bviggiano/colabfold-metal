@@ -6,8 +6,8 @@ ESMFold2, written for Metal** - no CUDA translation, no patches. Each port reads
 arithmetic is chosen for Apple's GPUs (8 x 8 simdgroup matrices, unified memory, no integer divider).
 
 ```
-bash metal/build.sh af3 af2 ef2                # -> metal/<port>/<port>; only the command-line tools needed
-metal/af3/af3 --out=6mrr.pdb --model=boltz2 --sequence=GWSTELEKHREEL...
+bash metal/build.sh af3 af2 ef2                # -> cf-<port>; only the command-line tools needed
+./cf-af3 --out=6mrr.pdb --model=boltz2 --sequence=GWSTELEKHREEL...
 metal/ef2/fold 6mrr.pdb --sequence=GWSTELEKHREEL...    # cuda/<port>/fold's interface
 bash python/build_wheel_macos.sh               # the macosx_13_0_arm64 wheel: `pip install localfold` on a Mac
 ```
@@ -21,7 +21,7 @@ compiled at run time; the GEMM instances a run used are listed in `~/.cache/loca
 
 ```
 metal/
-  build.sh       builds metal/<port>/<port> (and selftest, bench)
+  build.sh       builds cf-<port> (and selftest, bench)
   core/          what every port is written against:
     core.h/.mm     the device, memory (shared buffers addressed by GPU address), dispatch, the GEMM and its fused
                    epilogues, the gated flash attention, LayerNorm and elementwise kernels, profiling
@@ -246,7 +246,7 @@ What won, natively:
   folded into the weights, the biases as GEMM biases).
 
 - **LayerNorm's row array sized to the row** (`lf_layernorm4_<V>`, `lf_center_norm_<NK>`): one sized for the widest row
-  took a 128-channel row's occupancy - 42.6 against 83.5 GB/s on 68121 x 128 (`bench ln`), the trunk 6-7% at
+  took a 128-channel row's occupancy - 42.6 against 83.5 GB/s on 68121 x 128 (`cf-bench ln`), the trunk 6-7% at
   261 tokens. `LOCALFOLD_LN_WIDE=1` is the control.
 
 What was tried and **lost**, so nobody repeats it blind:

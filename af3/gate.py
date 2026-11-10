@@ -1,6 +1,6 @@
 """The native Metal AF3 gate: cuda/af3/gate.py's cases - every AF3-lineage model on 6MRR from its sequence, a
 ligand and an atomised modified residue, DNA and modified bases, AF3's kitchen sink, a glycan, 5CAJ and
-barnase-barstar with their crystals as templates - folded by metal/af3/af3 and scored the same way.
+barnase-barstar with their crystals as templates - folded by ./cf-af3 and scored the same way.
 
     python3 metal/af3/gate.py                   # against metal/af3/gate-baseline.<chip>.json (this chip's: metal/gate_baseline.py)
     python3 metal/af3/gate.py --write           # re-record it
@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(REPO, "cuda", "af3"))
 import gate as cuda_gate   # noqa: E402  (its cases and its scoring)
 cuda_gate.REPO, cuda_gate.FIX = REPO, os.path.join(REPO, "fixtures")   # (this repository's fixtures)
 
-BIN = os.path.join(HERE, "af3")
+BIN = os.path.join(REPO, "cf-af3")
 FEATURISE = os.path.join(REPO, "cpp", "featurise", "af3-featurise")
 sys.path.insert(0, os.path.dirname(HERE))
 import gate_baseline  # noqa: E402

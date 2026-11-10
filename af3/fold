@@ -5,5 +5,5 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="$1"; shift
 args=()
 for a in "$@"; do [ "$a" = "--" ] || args+=("$a"); done
-[ -x "$here/af3" ] || bash "$here/../build.sh" af3 >&2
-exec "$here/af3" --out="$out" "${args[@]}"
+[ -x "$here/../cf-af3" ] || bash "$here/../build.sh" af3 >&2
+exec "$here/../cf-af3" --out="$out" "${args[@]}"
