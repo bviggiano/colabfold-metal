@@ -1,7 +1,13 @@
 # the Metal ports (build.sh): the kernel sources embedded as a string, and the binaries
 /build/
-*/localfold-*
-!*/localfold-*.*
+/af3/af3
+/af2/af2
+/ef2/ef2
+/bioemu2/bioemu2
+/rfd4p/rfd4p
+/bench/bench
+/selftest/selftest
+*/*.building
 **/*.combined
 # the featurisers (build.sh featurise: one binary and the names linked to it)
 cpp/featurise/featurise

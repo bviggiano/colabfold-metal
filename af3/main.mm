@@ -1,10 +1,10 @@
-// localfold-af3 on Metal: the AlphaFold 3 lineage natively over cuda/featurise's input, a bundle read through its
+// af3 on Metal: the AlphaFold 3 lineage natively over cuda/featurise's input, a bundle read through its
 // weight walk (cuda/featurise/af3_weights.h).
 //
-//   localfold-af3 <input dir> --bundle=<dir> --family=<model> [--out=fold.pdb] [--steps=200] [--recycles=3]
+//   af3 <input dir> --bundle=<dir> --family=<model> [--out=fold.pdb] [--steps=200] [--recycles=3]
 //                 [--samples=1] [--seed=N | --seeds=a,b] [--update=euler|exponential]
 //                 [--schedule=karras|geometric] [--no-churn] [--sigma-max=X] [--af3-defaults]
-//   localfold-af3 --job=<job.json> --out=<pdb> [--model=boltz2] ...      (featurised in this process)
+//   af3 --job=<job.json> --out=<pdb> [--model=boltz2] ...      (featurised in this process)
 #include "af3.h"
 #include "af3_weights.h"
 #include "host.h"
@@ -369,7 +369,7 @@ int foldInput(const std::string& dir, Options o) {
 }  // namespace
 
 int foldMain(int argc, char** argv) {
-  if (argc < 2) { fprintf(stderr, "usage: localfold-af3 <input dir> --bundle=<dir> --family=<model> [--out=fold.pdb]\n"); return 1; }
+  if (argc < 2) { fprintf(stderr, "usage: af3 <input dir> --bundle=<dir> --family=<model> [--out=fold.pdb]\n"); return 1; }
   std::string bundleDir, family, esmBundle;
   Options o;
   bool af3Defaults = false, waitInput = false, detach = false, setR = false, setS = false;

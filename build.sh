@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the native Metal ports for this Mac:
 #
-#   bash metal/build.sh [ef2] [af2] [af3] [bioemu2] [rfd4p] [selftest]   ->  metal/<port>/localfold-<port>
+#   bash metal/build.sh [ef2] [af2] [af3] [bioemu2] [rfd4p] [selftest]   ->  metal/<port>/<port>
 #
 # A port is metal/core (the device, memory, kernels, GEMM, weight loader) and its own directory's .mm/.cpp files,
 # linked with cuda/featurise's standalone object (the native featuriser, built by clang here). Kernels are Metal
@@ -136,7 +136,7 @@ for port in "${ports[@]}"; do
   # flag order. The include names its model.
   inc=(-I "$here/core" -I "$pdir" -I "$build" -I "$here/cpp/featurise" -I "$here/cpp")
   clang++ "${flags[@]}" $opt "${inc[@]}" -x objective-c++ "${srcs[@]}" "$build/$port-source.cpp" \
-    -x none "${core_objs[@]}" "${extra[@]}" "${link[@]}" -o "$pdir/localfold-$port.building"
-  mv "$pdir/localfold-$port.building" "$pdir/localfold-$port"
-  echo "built metal/$port/localfold-$port"
+    -x none "${core_objs[@]}" "${extra[@]}" "${link[@]}" -o "$pdir/$port.building"
+  mv "$pdir/$port.building" "$pdir/$port"
+  echo "built $port/$port"
 done

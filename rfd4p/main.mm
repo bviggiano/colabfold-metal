@@ -1,7 +1,7 @@
 // RFD4-Proteina on Metal: a job file in, a design out, in one process with no JavaScript.
 //
 //   bash metal/build.sh rfd4p
-//   ./metal/rfd4p/localfold-rfd4p --job=<spec.json> --bundle=model-rfd4p-int8 [--out=design.pdb|.cif]
+//   ./metal/rfd4p/rfd4p --job=<spec.json> --bundle=model-rfd4p-int8 [--out=design.pdb|.cif]
 //       [--designs=N] [--seed=N] [--f32]
 //
 // The spec is read and featurised by `cuda/rfd4p/featurise/featurise.cpp` LINKED IN (the same object cuda/rfd4p
@@ -494,7 +494,7 @@
 // `oracle.h` is 1491 lines of host-only C++ that derive.sh repoints like the others, so nothing was rewritten.
 // What it really needed was two small things: `/proc/self/exe` does not exist on macOS, so the sibling
 // binary's path is found with `_NSGetExecutablePath` in metrics.mm (the relative arithmetic is identical -
-// metal/rfd4p/localfold-rfd4p sits the same distance from metal/af3/localfold-af3 as its cuda/ twin does), and
+// metal/rfd4p/rfd4p sits the same distance from metal/af3/af3 as its cuda/ twin does), and
 // AF2's oracle reads `--raw-confidences`, which metal/af2 did not write and now does.
 // Both run, on `gate-oracle-motif-60` at 60 steps: af3 gives oracle pLDDT 86.9, a refolded backbone RMSD of
 // 2.21 A and a motif all-atom RMSD of 1.10; af2 gives 73.28 and 5.27 / 4.90, with `model_1_ptm` named in the
@@ -502,7 +502,7 @@
 // what the filters pass and that file is what computes them.
 //
 // THE GATE, over an exported input directory rather than a job:
-//   localfold-rfd4p <input dir> --bundle=<model-rfd4p-int8> [--oracle=<dir>] [--encoder=<dir>] [--gen=<dir>-gen]
+//   rfd4p <input dir> --bundle=<model-rfd4p-int8> [--oracle=<dir>] [--encoder=<dir>] [--gen=<dir>-gen]
 //     [--out=design.pdb] [--f16]
 // built by `cuda/rfd4p/export_input.mjs <in> --oracle=<o> [--encoder] [--generate --gen-oracle] --steps=N
 // --checkpoint=$PWD/model-rfd4p-int8/model.safetensors` (that file from `tools/rfd4p-bundle-to-safetensors.mjs`:
@@ -687,11 +687,11 @@ int main(int argc, char** argv) {
   }
 
   if (input.empty() || bundle.empty()) {
-    fprintf(stderr, "usage: localfold-rfd4p --job=<spec.json|.yaml> --bundle=<model-rfd4p-int8> [--out=design.pdb|.cif]\n"
+    fprintf(stderr, "usage: rfd4p --job=<spec.json|.yaml> --bundle=<model-rfd4p-int8> [--out=design.pdb|.cif]\n"
                     "         [--designs=N] [--seed=N] [--metrics=<file.json>]\n"
                     "         [--dump-sample=<dir>] [--refold[=af3|af2]] [--recycles=N] [--repeat=N]\n"
                     "         [--no-insertion] [--f32]\n"
-                    "       localfold-rfd4p <input dir> --bundle=<model-rfd4p-int8> [--oracle=<dir>] "
+                    "       rfd4p <input dir> --bundle=<model-rfd4p-int8> [--oracle=<dir>] "
                     "[--encoder=<dir>] [--gen=<dir>-gen] [--out=design.pdb] [--designs=N] [--f32]\n");
     return 2;
   }

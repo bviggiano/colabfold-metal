@@ -1,6 +1,6 @@
-"""The Metal GEMM speed gate: localfold-bench's plain and extended-epilogue arms, held to this chip's own times.
+"""The Metal GEMM speed gate: bench's plain and extended-epilogue arms, held to this chip's own times.
 
-    python3 metal/bench/gate.py [--write] [--bench=<another build's localfold-bench>]
+    python3 metal/bench/gate.py [--write] [--bench=<another build's bench>]
 
 The answer gates (metal/<port>/gate.py) cannot see a kernel getting slower - the answers never move. 5646656b made
 every lf_gemm 15x slower on the M2 and 0de9becb's extended instance 1.7x, and both passed every gate on the M5, whose
@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from gate_baseline import chip  # noqa: E402
 
-BENCH = os.path.join(HERE, "localfold-bench")
+BENCH = os.path.join(HERE, "bench")
 LIMIT = 1.3
 # (out, rows, in, arms): the M2's regression shape (whole 64-row tiles), the same with partial tiles, and a small one
 SHAPES = [(1024, 66816, 256, "0,64"), (1024, 66850, 256, "0"), (1024, 1024, 256, "0,64")]
@@ -41,10 +41,10 @@ def times(bench, shape):
     for _ in range(3):
         p = subprocess.run([bench, str(out), str(rows), str(k), arms, "hhh", "7"], capture_output=True, text=True)
         if p.returncode:
-            sys.exit(f"localfold-bench {out} {rows} {k} {arms} failed:\n{p.stderr}")
+            sys.exit(f"bench {out} {rows} {k} {arms} failed:\n{p.stderr}")
         for arm, ms, wrong in re.findall(r"EP\+(\d+)\s+([\d.]+) ms.*?(WRONG)?$", p.stdout, re.M):
             if wrong:
-                sys.exit(f"localfold-bench {out} {rows} {k}: arm {arm} WRONG against arm 0\n{p.stdout}")
+                sys.exit(f"bench {out} {rows} {k}: arm {arm} WRONG against arm 0\n{p.stdout}")
             best[arm] = min(best.get(arm, float("inf")), float(ms))
     return {f"{out}x{rows}x{k} EP+{arm}": ms for arm, ms in best.items()}
 

@@ -1,5 +1,5 @@
 """The Metal port's ESMFold2 gate: cuda/ef2/gate.py's fold arm - its cases, tolerances and scoring - with its fold
-command and baseline pointed at metal/ef2 (metal/ef2/fold runs the native metal/ef2/localfold-ef2; the weights are the
+command and baseline pointed at metal/ef2 (metal/ef2/fold runs the native metal/ef2/ef2; the weights are the
 checkout's bundles). The oracle arm needs biohub's forward and is not run here. The A100's baseline is printed beside.
 
     python3 metal/ef2/gate.py [--write] [--only=6mrr,...]

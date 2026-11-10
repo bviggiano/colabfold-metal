@@ -1,7 +1,7 @@
-// localfold-af2 on Metal: AlphaFold 2 (monomer and multimer checkpoints, models 1-5 - 2 to 5 as the page's deltas on
+// af2 on Metal: AlphaFold 2 (monomer and multimer checkpoints, models 1-5 - 2 to 5 as the page's deltas on
 // model 1) natively over cuda/featurise's input, the page's bundle read through its weight walk.
 //
-//   localfold-af2 <input dir> --bundle=<dir> [--delta=<dir>] [--out=fold.pdb] [--recycles=N] [--tolerance=A]
+//   af2 <input dir> --bundle=<dir> [--delta=<dir>] [--out=fold.pdb] [--recycles=N] [--tolerance=A]
 //   [--raw-confidences]
 #include "af2.h"
 #include "af2_weights.h"
@@ -380,7 +380,7 @@ int foldInput(const std::string& dir, const std::string& out, int recycles) {
 
 bool DETACH = false;
 int foldMain(int argc, char** argv) {
-  if (argc < 2) { fprintf(stderr, "usage: localfold-af2 <input dir> --bundle=<dir> [--delta=<dir>] [--out=fold.pdb] [--recycles=N]\n"); return 1; }
+  if (argc < 2) { fprintf(stderr, "usage: af2 <input dir> --bundle=<dir> [--delta=<dir>] [--out=fold.pdb] [--recycles=N]\n"); return 1; }
   std::string bundleDir, deltaDir, out = "fold.pdb", serveDir;
   int recycles = -1; bool waitInput = false, profile = false;
   for (int i = 2; i < argc; ++i) {

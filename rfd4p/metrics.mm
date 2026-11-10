@@ -23,16 +23,16 @@
 #include <mach-o/dyld.h>
 
 // 🔴 THE SIBLING ORACLE'S BINARY, AND `/proc/self/exe` IS THE ONE THING THAT DID NOT PORT. oracle.h's own
-// `oracleBinary` reads that link to find `cuda/<oracle>/localfold-<oracle>` beside itself; macOS has no such
+// `oracleBinary` reads that link to find `cuda/<oracle>/<oracle>` beside itself; macOS has no such
 // path, so the lookup is here instead - and the relative arithmetic is identical, because
-// `metal/rfd4p/localfold-rfd4p` sits the same distance from `metal/af3/localfold-af3` as its cuda/ twin does.
+// `metal/rfd4p/rfd4p` sits the same distance from `metal/af3/af3` as its cuda/ twin does.
 static std::string oracleBinary(const std::string& oracle) {
   char self[4096];
   uint32_t n = sizeof self;
-  const std::string dir = _NSGetExecutablePath(self, &n) == 0 ? std::string(self) : std::string("./localfold-rfd4p");
+  const std::string dir = _NSGetExecutablePath(self, &n) == 0 ? std::string(self) : std::string("./rfd4p");
   const size_t slash = dir.rfind('/');
   return (slash == std::string::npos ? std::string(".") : dir.substr(0, slash)) + "/../" + oracle +
-         "/localfold-" + oracle;
+         "/" + oracle;
 }
 
 bool writeMetrics(const MetricsRun& run, const Design& d, int n, bool* pass) {

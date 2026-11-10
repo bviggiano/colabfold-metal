@@ -1,5 +1,5 @@
 """The native Metal AF2 gate: cuda/af2/gate.py itself - its cases, tolerances and scoring - with its fold command and
-its baseline pointed at metal/af2 (metal/af2/fold runs metal/af2/localfold-af2; metal/af2/gate-baseline.<chip>.json is this
+its baseline pointed at metal/af2 (metal/af2/fold runs metal/af2/af2; metal/af2/gate-baseline.<chip>.json is this
 Mac's). The A100's baseline (cuda/af2/gate-baseline.json) is printed beside it for reference.
 
     python3 metal/af2/gate.py [--write] [--only=6mrr,...]

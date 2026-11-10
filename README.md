@@ -15,11 +15,11 @@ the arithmetic chosen for Apple's GPUs rather than translated from CUDA.
 
 | Folder | What it runs | Command |
 |---|---|---|
-| `af3/` | AlphaFold 3 and eight models built on it: Boltz-2, Chai-1 (with its ESM2 3B), Protenix-2, IntelliFold-2, RoseTTAFold3, OpenDDE, OpenBind-0, Mol-1 | `af3/localfold-af3` |
-| `af2/` | AlphaFold 2: the five monomer models and the five multimer models | `af2/localfold-af2` |
-| `ef2/` | ESMFold2: a fold from the sequence alone, no alignment | `ef2/localfold-ef2` |
-| `bioemu2/` | BioEmu2: an ensemble of structures rather than one | `bioemu2/localfold-bioemu2` |
-| `rfd4p/` | RFD4-Proteina, a design model | `rfd4p/localfold-rfd4p` |
+| `af3/` | AlphaFold 3 and eight models built on it: Boltz-2, Chai-1 (with its ESM2 3B), Protenix-2, IntelliFold-2, RoseTTAFold3, OpenDDE, OpenBind-0, Mol-1 | `af3/af3` |
+| `af2/` | AlphaFold 2: the five monomer models and the five multimer models | `af2/af2` |
+| `ef2/` | ESMFold2: a fold from the sequence alone, no alignment | `ef2/ef2` |
+| `bioemu2/` | BioEmu2: an ensemble of structures rather than one | `bioemu2/bioemu2` |
+| `rfd4p/` | RFD4-Proteina, a design model | `rfd4p/rfd4p` |
 | `core/` | What every port is written against: the device, memory, the GEMM and flash attention on Apple's 8 x 8 matrix units, the weight decoders | |
 | `cpp/` | The featurisers (a job JSON in, each port's input out), the weight fetcher, and host C++ shared with colabfold-cuda | |
 | `bench/`, `selftest/` | The GEMM speed gate, and the core's own tests | |
@@ -49,8 +49,8 @@ The kernels are Metal source compiled when a binary first runs. The ones a run u
 ## Your first fold
 
 ```
-af3/localfold-af3 --job=fixtures/af3-jobs/kras_g12c_sotorasib.json --out=kras.pdb
-af3/localfold-af3 --sequence=GWSTELEKHREELKEFLKKEGITNVEIRIDNGRLEVRVEGGTERLKRFLEELRQKLEKKGYTVDIKIE \
+af3/af3 --job=fixtures/af3-jobs/kras_g12c_sotorasib.json --out=kras.pdb
+af3/af3 --sequence=GWSTELEKHREELKEFLKKEGITNVEIRIDNGRLEVRVEGGTERLKRFLEELRQKLEKKGYTVDIKIE \
                   --model=boltz2 --out=6mrr.pdb
 ef2/fold 6mrr-ef2.pdb --sequence=GWSTELEKHREEL...
 ```

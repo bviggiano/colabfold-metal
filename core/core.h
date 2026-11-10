@@ -79,7 +79,7 @@ void gpuBusyReport(const char* what, int over = 0, const char* unit = "step");
 void gpuBusyReset();                        // (the spans are global; a per-design report must clear them)
 void precompile();                          // the instances a previous run used, compiled now in parallel
 // the name of the list of GEMM instances a port's folds use (~/.cache/localfold/metal/<name>; a wheel ships one beside
-// the binaries, in metal-specs/): LOCALFOLD_METAL_SPECS_NAME=1 localfold-<port> prints it
+// the binaries, in metal-specs/): LOCALFOLD_METAL_SPECS_NAME=1 <port> prints it
 std::string specsName(const char* port);
 
 // ---------------------------------------------------------------- GEMM
