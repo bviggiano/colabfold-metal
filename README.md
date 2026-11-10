@@ -57,7 +57,9 @@ The kernels are Metal source compiled when a binary first runs. The ones a run u
 ```
 
 The binaries take the same flags as colabfold-cuda's (`--help` lists them) and write the same files: the structure,
-and AlphaFold 3's confidence files (pLDDT, PAE, PDE, pTM and ipTM, and the ranking score).
+and AlphaFold 3's confidence files (pLDDT, PAE, PDE, pTM and ipTM, and the ranking score). Many AF3 folds: `./cf-af3 --batch=<file>`
+folds every line (`<out.pdb> <input flags>`) in one process, and `./cf-af3 --serve=<dir>` keeps a model loaded for
+each `./cf-af3 --server=<dir> --job=...` to fold warm.
 
 ## Weights and their terms
 
