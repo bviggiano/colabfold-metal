@@ -587,6 +587,7 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     const char* a = argv[i];
     if (!strncmp(a, "--bundle=", 9)) bundle = a + 9;
+    else if (!strncmp(a, "--int8=", 7)) bundle = a + 7;          // (cuda/rfd4p's name for the published bundle)
     else if (!strncmp(a, "--oracle=", 9)) oracle = a + 9;
     else if (!strncmp(a, "--encoder=", 10)) encDir = a + 10;
     else if (!strncmp(a, "--gen=", 6)) genDir = a + 6;
@@ -612,9 +613,10 @@ int main(int argc, char** argv) {
     // are read by the featuriser and by nothing in this port, which is why cuda/rfd4p keeps a
     // FEATURISER_ONLY list: a flag this parser rejects is a job that cannot be expressed here at all, and a
     // flag it silently swallows is worse.
-    else if (!strncmp(a, "--config=", 9) || !strncmp(a, "--length=", 9) || !strncmp(a, "--step=", 7))
+    else if (!strncmp(a, "--config=", 9) || !strncmp(a, "--length=", 9) || !strncmp(a, "--step=", 7) ||
+             !strncmp(a, "--example=", 10))      // (which example of a spec holding several: upstream's YAML shape)
       featuriserArgs.push_back(a);
-    else if (!strcmp(a, "--f16")) HALF = true;
+    else if (!strcmp(a, "--f16") || !strcmp(a, "--fast")) HALF = true;   // (--fast: cuda/rfd4p's flag, this port's default)
     else if (!strcmp(a, "--f32")) HALF = false;
     else if (a[0] != '-') input = a;
     else die("unknown flag %s", a);

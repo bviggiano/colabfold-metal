@@ -83,6 +83,7 @@ structures in `fixtures/`, and hold each to this Mac's own baseline. The A100's 
 python3 af3/gate.py       # nine models, a ligand and a phosphoserine, DNA, templates, a glycan
 python3 af2/gate.py
 python3 ef2/gate.py
+python3 rfd4p/gate.py     # forty RFD4-Proteina jobs from the published int8 bundle (the same file as colabfold-cuda's)
 python3 bench/gate.py     # the GEMM's speed, this chip's own times
 ```
 
