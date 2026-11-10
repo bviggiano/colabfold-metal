@@ -1,7 +1,7 @@
 // The diffusion head - its conditioning, the atom encoder, the conditioned token transformer, the atom decoder - and
 // AF3's EDM sampler around it (cuda/af3/src/diffusion.cuh and sampler.cuh are the reading). Everything that does not
 // depend on the noise level is prepared once a fold; a denoiser call runs every in-flight sample (NS) as one batch.
-#include "../../cuda/af3/src/rigid.cuh"   // rigidAlign (plain C++), boltz2's realign
+#include "../cpp/af3/src/rigid.cuh"   // rigidAlign (plain C++), boltz2's realign
 #include "af3.h"
 #include "constraint_tables.h"
 #include <cmath>

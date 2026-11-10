@@ -53,6 +53,23 @@ if [ ! -f "$zstd_lib" ]; then
 fi
 
 # the core, once
+# the featurisers (cpp/featurise: one binary, linked as each tool's name) - what a gate and LocalFold's worker run
+# before a fold. libzstd's decoder linked in and exported, as for the ports below: the featuriser reaches it by
+# dlsym (cpp/featurise/zstd.h), and a Mac has no system libzstd.
+if [[ " ${ports[*]} " == *" featurise "* ]]; then
+  fbin="$here/cpp/featurise/featurise"
+  clang++ -std=c++17 -O2 -ffp-contract=off -pthread "$here/cpp/featurise/featurise.cpp" \
+    -Wl,-force_load,"$zstd_lib" -Wl,-export_dynamic -o "$fbin.building"
+  mv "$fbin.building" "$fbin"
+  for name in af3-featurise af2-featurise ef2-featurise bioemu2-featurise resolve-templates chem-probe fetch-weights msa-search; do
+    ln -sfn featurise "$here/cpp/featurise/$name"
+  done
+  echo "built cpp/featurise"
+  rest=(); for p in "${ports[@]}"; do [ "$p" = featurise ] || rest+=("$p"); done
+  [ ${#rest[@]} -gt 0 ] || exit 0
+  ports=("${rest[@]}")
+fi
+
 core_objs=()
 for f in core.mm model.cpp host.cpp; do
   o="$build/core-${f%.*}.o"
@@ -75,7 +92,7 @@ for port in "${ports[@]}"; do
   # file holding them includes one that carries CUDA kernels, so clang cannot read it directly. Its own derive.sh
   # says why that is extracted rather than copied into this port or moved out of cuda/ - and because it runs here
   # every time, a declaration that moves or changes shape fails this build instead of going quietly stale.
-  if [ -f "$pdir/derive.sh" ]; then bash "$pdir/derive.sh" "$build" "$repo"; fi
+  if [ -f "$pdir/derive.sh" ]; then bash "$pdir/derive.sh" "$build" "$here"; fi
   metals=("$here/core/args.h"); [ -f "$pdir/kernels.h" ] && metals+=("$pdir/kernels.h")
   metals+=("$here/core/common.metal")
   for m in "$pdir"/*.metal; do [ -f "$m" ] && metals+=("$m"); done
@@ -89,22 +106,22 @@ for port in "${ports[@]}"; do
   # -DRFD4P_FEATURISE_NO_MAIN leaves its `main` out: the port has one.
   # -ffp-contract=off because a featuriser's bytes are compared against the JavaScript's to the last place, and a
   # fused multiply-add is a different rounding.
-  pfeat="$repo/cuda/$port/featurise/featurise.cpp"
+  pfeat="$here/cpp/$port/featurise/featurise.cpp"
   if [ -f "$pfeat" ]; then
     pobj="$build/$port-featurise.o"
     # 🔴 THE SHARED HEADERS COUNT TOO. This watched only the port's own featurise directory, and rfd4p's
     # featuriser includes `cuda/featurise`'s json and zstd readers - so a fix in one of those left the object
     # untouched and the run reported the OLD message with the source plainly corrected. cuda/build.sh's own
     # comment says the same thing about a stamp that named five files.
-    if [ ! -f "$pobj" ] || [ -n "$(find "$(dirname "$pfeat")" "$repo/cuda/featurise" -newer "$pobj" \( -name '*.h' -o -name '*.inc' -o -name '*.cpp' \) | head -1)" ]; then
+    if [ ! -f "$pobj" ] || [ -n "$(find "$(dirname "$pfeat")" "$here/cpp/featurise" -newer "$pobj" \( -name '*.h' -o -name '*.inc' -o -name '*.cpp' \) | head -1)" ]; then
       clang++ -std=c++17 -O2 -ffp-contract=off -pthread -DRFD4P_FEATURISE_NO_MAIN -c "$pfeat" -o "$pobj"
     fi
     extra+=("$pobj")
   fi
   if [ "$port" != selftest ]; then
-    sobj="$repo/cuda/featurise/standalone.o"
-    if [ ! -f "$sobj" ] || [ -n "$(find "$repo/cuda/featurise" -newer "$sobj" \( -name '*.h' -o -name '*.inc' -o -name '*.cpp' \) | head -1)" ]; then
-      clang++ -std=c++17 -O2 -ffp-contract=off -pthread -c "$repo/cuda/featurise/standalone.cpp" -o "$sobj"
+    sobj="$here/cpp/featurise/standalone.o"
+    if [ ! -f "$sobj" ] || [ -n "$(find "$here/cpp/featurise" -newer "$sobj" \( -name '*.h' -o -name '*.inc' -o -name '*.cpp' \) | head -1)" ]; then
+      clang++ -std=c++17 -O2 -ffp-contract=off -pthread -c "$here/cpp/featurise/standalone.cpp" -o "$sobj"
     fi
     # (appended, not assigned: a port's own featuriser object above is part of this list too)
     # 🔴 AND EXPORTED, because the featurisers reach the decompressor through `dlsym` rather than a link-time
@@ -117,7 +134,7 @@ for port in "${ports[@]}"; do
   # By the DIRECTORY ABOVE and not the featurise directory itself, because `tables.inc` is a name two models use -
   # cuda/featurise has its own, and putting both on the search path makes which one a port gets an accident of
   # flag order. The include names its model.
-  inc=(-I "$here/core" -I "$pdir" -I "$build" -I "$repo/cuda/featurise" -I "$repo/cuda")
+  inc=(-I "$here/core" -I "$pdir" -I "$build" -I "$here/cpp/featurise" -I "$here/cpp")
   clang++ "${flags[@]}" $opt "${inc[@]}" -x objective-c++ "${srcs[@]}" "$build/$port-source.cpp" \
     -x none "${core_objs[@]}" "${extra[@]}" "${link[@]}" -o "$pdir/localfold-$port.building"
   mv "$pdir/localfold-$port.building" "$pdir/localfold-$port"

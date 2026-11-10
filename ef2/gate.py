@@ -9,13 +9,14 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
+REPO = os.path.dirname(HERE)   # (this repository; the CUDA gate it runs is its copy in cuda/)
 sys.path.insert(0, os.path.join(REPO, "cuda", "ef2"))
 import gate  # noqa: E402
 
 a100 = json.load(open(gate.BASELINE)) if os.path.exists(gate.BASELINE) else {}
-gate.HERE = os.path.join(REPO, "metal", "ef2")
-sys.path.insert(0, os.path.join(REPO, "metal"))
+gate.HERE = HERE
+gate.REPO, gate.FIX = REPO, os.path.join(REPO, "fixtures")   # (this repository's featurisers, scorers and fixtures)
+sys.path.insert(0, REPO)
 import gate_baseline  # noqa: E402
 gate.BASELINE = gate_baseline.baseline(gate.HERE, write="--write" in sys.argv)   # (this chip's: metal/gate_baseline.py)
 gate.TMP = os.environ.get("GATE_TMP", "/tmp/metal-native-ef2-gate")

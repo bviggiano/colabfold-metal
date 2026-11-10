@@ -5,7 +5,7 @@
 // mt19937s). edm_fkc is refused by name: it takes the potentials' gradient back THROUGH the denoiser (cuda/bioemu2's
 // vjp.cuh, the denoiser's whole backward), which this port does not have.
 #include "bioemu2.h"
-#include "../../cuda/bioemu2/src/potentials_yaml.h"
+#include "../cpp/bioemu2/src/potentials_yaml.h"
 #include <chrono>
 #include <fstream>
 #include <random>

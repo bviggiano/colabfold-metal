@@ -28,7 +28,7 @@ std::vector<size_t> writePdb(const std::string& path, const std::vector<float>& 
 #ifndef LF_TLS
 #define LF_TLS        // (cuda/af2's per-thread globals: one fold a process here)
 #endif
-#include "../../cuda/af3/src/scores.cuh"
+#include "../cpp/af3/src/scores.cuh"
 
 // The PDB: through the featuriser's template.pdb (the page's own records, the slot in the x column), else one residue a
 // token named here. Returns the dense slot of every ATOM/HETATM record, in file order.

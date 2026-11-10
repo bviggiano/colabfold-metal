@@ -13,7 +13,7 @@
 # symbol that moves or changes shape fails this build rather than going quietly stale.
 set -euo pipefail
 build="$1"; repo="$2"
-src="$repo/cuda/rfd4p/src"
+src="$repo/cpp/rfd4p/src"
 
 # generate.cuh's host surface - everything in the file but its three kernels and its `jsNumber`.
 python3 "$repo/tools/metal-extract-host.py" "$src/generate.cuh" "$build/rfd4p-gen-host.h" rfd4p \

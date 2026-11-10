@@ -11,7 +11,7 @@
 // each centred on its own mean, and is the denoiser's coords_cond.
 #include "bioemu2.h"
 #include "json.h"
-#include "../../cuda/af3/src/rigid.cuh"     // (host code: the realigning samplers' weighted Kabsch, shared to the bit)
+#include "../cpp/af3/src/rigid.cuh"     // (host code: the realigning samplers' weighted Kabsch, shared to the bit)
 #include <cmath>
 #include <cstring>
 #include <fstream>

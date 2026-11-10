@@ -23,12 +23,13 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(os.path.dirname(HERE))
+REPO = os.path.dirname(HERE)   # (this repository; the CUDA gate it reads is its copy in cuda/)
 sys.path.insert(0, os.path.join(REPO, "cuda", "af3"))
 import gate as cuda_gate   # noqa: E402  (its cases and its scoring)
+cuda_gate.REPO, cuda_gate.FIX = REPO, os.path.join(REPO, "fixtures")   # (this repository's fixtures)
 
-BIN = os.path.join(REPO, "metal", "af3", "localfold-af3")
-FEATURISE = os.path.join(REPO, "cuda", "featurise", "af3-featurise")
+BIN = os.path.join(HERE, "localfold-af3")
+FEATURISE = os.path.join(REPO, "cpp", "featurise", "af3-featurise")
 sys.path.insert(0, os.path.dirname(HERE))
 import gate_baseline  # noqa: E402
 BASELINE = gate_baseline.baseline(HERE, write="--write" in sys.argv)   # (this chip's: metal/gate_baseline.py)
@@ -41,9 +42,9 @@ AF3_BUNDLE = os.path.join(REPO, "model-af3-int5")
 # beside an atomised modified residue - its reference-space attention masks are what that reaches. Recorded 2026-10-09
 # against the CUDA-translated port this replaced: 0.976 / 1.020 A, pLDDT 82.72 / 83.26; with GOL and SEP@3 1.744 /
 # 1.733 A, ligand bonds 0.075 / 0.077 A
-EXTRA = [("chai1-6mrr", "chai1", [f"--sequence={cuda_gate.SEQ_6MRR}"], [], [os.path.join(REPO, "tools", "fixtures", "6mrr-crystal.pdb")]),
+EXTRA = [("chai1-6mrr", "chai1", [f"--sequence={cuda_gate.SEQ_6MRR}"], [], [os.path.join(REPO, "fixtures", "6mrr-crystal.pdb")]),
          ("chai1-6mrr-gol-sep3", "chai1", [f"--sequence={cuda_gate.SEQ_6MRR}", "--ligands=GOL", "--modify=SEP@3"], [],
-          [os.path.join(REPO, "tools", "fixtures", "6mrr-crystal.pdb"), "A"], "GOL,SEP")]
+          [os.path.join(REPO, "fixtures", "6mrr-crystal.pdb"), "A"], "GOL,SEP")]
 
 
 def fold_command(name, model, inputs, fold, pdb):
@@ -72,14 +73,14 @@ def run(name, model, inputs, fold, ref, codes=None):
         return {"error": text.strip().splitlines()[-1] if text.strip() else f"exit {p.returncode}"}
     r = None
     if ref:
-        s = subprocess.run([sys.executable, os.path.join(REPO, "cuda", "af3", "score.py"), pdb, *ref],
+        s = subprocess.run([sys.executable, os.path.join(REPO, "af3", "score.py"), pdb, *ref],
                            capture_output=True, text=True)
         r = re.search(r"CA RMSD ([\d.]+) A", s.stdout)
     timing = re.search(r"total ([\d.]+) ms", text)
     got = {"rmsd": float(r.group(1)) if r else None, "plddt": float(m.group(1)), "ptm": m.group(2),
            "ms": float(timing.group(1)) if timing else None}
     if codes is not None:
-        b = subprocess.run(["node", os.path.join(REPO, "cuda", "af3", "bonds.mjs"), pdb, codes],
+        b = subprocess.run([sys.executable, os.path.join(REPO, "af3", "bonds.py"), pdb, codes],
                            capture_output=True, text=True).stdout
         for cls in ("ligand", "nucleic"):
             v = re.search(cls + r" ([\d.]+)", b)

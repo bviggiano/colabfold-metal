@@ -1,0 +1,25 @@
+# the Metal ports (build.sh): the kernel sources embedded as a string, and the binaries
+/build/
+*/localfold-*
+!*/localfold-*.*
+**/*.combined
+# the featurisers (build.sh featurise: one binary and the names linked to it)
+cpp/featurise/featurise
+cpp/featurise/*-featurise
+cpp/featurise/chem-probe
+cpp/featurise/resolve-templates
+cpp/featurise/fetch-weights
+cpp/featurise/msa-search
+cpp/featurise/*.building
+*.o
+# what a checkout keeps beside the code: the published bundles, af3-any-model's blobs, the CCD
+model-*
+/model
+/af3am-*
+/ccd
+/oracle-dumps
+/.rfd4p-gate/
+.localfold-fetch.lock
+/.fetch.lock
+__pycache__/
+.ipynb_checkpoints/
