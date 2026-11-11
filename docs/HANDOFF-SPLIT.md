@@ -204,3 +204,17 @@ all seven binaries and the featurisers.
   - The `metal` pin (`ba54a76`) wants bumping past this branch once it is merged.
 - **Tooling:** `af3/gate.py --help` and `tools/check-native-worker.py --help` both start a full run. Neither reads
   `--help`.
+
+### 2026-11-11, the A100's answer
+
+All of it applied. `mac-split` is merged into `main` (fast-forward).
+- **colabfold-cuda `a01ef2f`:** the three headers moved to `cpp/rfd4p/src/`, `30a59fa`'s C++ applied, `build.sh`'s two
+  stamps renamed (the second named `rfd4p/src/*.h`, which no longer exists), and `5424f05`'s line. `cpp/` and every
+  shared gate are byte-identical between the two repositories. Gated on the A100: `rfd4p/gate.py` ok (46 lines),
+  `ef2/gate.py` ok (served 0.0000 A). LocalFold's `test:featurise` is still 374 identical, 0 differ.
+- **`1504173`:** `af3/gate.py --help` prints its usage. `cuda/af3/gate.py` here had fallen behind colabfold-cuda's
+  (before `bb00293`) and is synced.
+- **LocalFold `split-native`:** the worker gate scores with `<native>/af3/score.py`, so `metal/` alone is enough.
+  `--help` prints usage. `cf-bioemu2` is now a console script, and it ships in the Linux wheel too. The pins are at
+  `a01ef2f` and `1504173`. `check-native-worker.py --offline` passes on the A100.
+- **Still open:** RFD4P's Mac baseline. It needs the weights, which means NVIDIA's terms, and that is the user's call.
