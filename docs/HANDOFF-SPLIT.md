@@ -235,3 +235,27 @@ python3 rfd4p/gate.py --write && python3 rfd4p/gate.py     # record this chip's 
 ```
 
 Commit the baseline (`rfd4p/gate-baseline.<chip>.json`) on `mac-split` and log the result here.
+
+### 2026-11-11, the M2 again: RFD4P recorded and repeated
+
+`git pull && bash build.sh featurise rfd4p` then the four commands. Three things stood in the way. All are Metal-only,
+so colabfold-cuda needs nothing:
+- **`f7a03b5`, `rfd4p/main.mm` did not compile:** `fetch.h` brings in `<unistd.h>`, whose `sync(void)` made the three
+  bare `sync()` calls ambiguous. They are now `mt::sync()`, as `af2/main.mm` writes it.
+- **`f65a86b`, `core/model.cpp`:** `cf-fetch rfd4p` writes the published layout (`manifest.json` plus `shards/*.bin`),
+  but `loadBundle` read `<dir>/<file>`. So `cf-rfd4p --job` with no bundle named featurised and then died with "cannot
+  read .../encoder_shard_000.bin". A file missing beside the manifest is now looked for in `shards/`, so every bundle
+  that loaded before is read as it was.
+- **`f613e28`, `rfd4p/trunk.mm` (predates the split):**
+  - The fused triangle projection and gate hands `gemmTriGate` a *quartered* weight. Only the tensor path reads that
+    layout, and `gemmTriGate` dies on it elsewhere ("a quartered weight off the matrix units").
+  - The guard never asked `triQuartersApply`, so **every design on an M2 died at its first triangle**.
+  - Off the matrix units the port now takes the two-step form, which is that change's own control arm. On an M5
+    nothing changes.
+
+Then:
+- `cpp/featurise/fetch-weights rfd4p`: 449 MB in 22 s.
+- `./cf-rfd4p --job=cpp/rfd4p/featurise/gate-flat.json --out=... --seed=1` with no bundle named: it found the fetched
+  bundle and wrote 63 residues, 524 atoms.
+- **`rfd4p/gate.py --write` then `rfd4p/gate.py`: "rfd4p gate: ok"** - every case repeats. Chains, `designs=3`,
+  unindexed and the 23 refusals pass too. The baseline is `rfd4p/gate-baseline.m2.json` (`ca4ca98`).
