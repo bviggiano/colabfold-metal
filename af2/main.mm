@@ -7,6 +7,7 @@
 #include "af2_weights.h"
 #include "host.h"
 #include "standalone_api.h"
+#include "ptm.h"   // (cpp/featurise/ptm.h: AF3's chain-level scores, every port's definition)
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -295,6 +296,22 @@ int foldInput(const std::string& dir, const std::string& out, int recycles) {
   std::vector<float> pos = download(so.pos37, (size_t)L * 37 * 3);
   std::string text = pdbText(pos, plddt, L, aatype, asym, ri, mask37);
   writeWhole(out, text.data(), text.size());
+  // the chain-level scores as AlphaFold 3 defines them (ptm.h), as cuda/af2 writes them: its INTERFACE term (d0 from
+  // the pair's own chains), every AF2 token a residue and so an anchor. One chain's interface d0 is every token's, so
+  // its chain pTM is the pTM; a complex takes the term on the host off the last pass's logits (unified memory), as
+  // metal/ef2 does - re-projected, for --raw-confidences' reason below
+  const ptm::Layout chainLayout = ptm::layout(asym.data(), nullptr, L);
+  const int nc = chainLayout.nc();
+  ptm::Chains chainScores;
+  if (nc == 1) chainScores = {{(double)ptm}, {(double)ptm}, {(double)NAN}};
+  else {
+    float* pl = scratch<float>("head.paeChains", pairs * 64);
+    linearB(t.pair, "predicted_aligned_error_head/logits", -1, pl, pairs, 128, 64);
+    const std::vector<float> lg = download(pl, pairs * 64);
+    std::vector<float> centres(64); for (int b = 0; b < 64; ++b) centres[b] = b * 0.5f + 0.25f;   // (af2_pae_tm's bins)
+    const std::vector<float> term = ptm::interfaceTerm(lg.data(), L, 64, chainLayout, ptm::tables(chainLayout, centres.data(), 64));
+    chainScores = ptm::chainScores(term.data(), L, chainLayout, nullptr);
+  }
   // 🔴 `--raw-confidences`: THE CONFIDENCES AT FULL PRECISION, WHICH A REFOLDING ORACLE READS AND THE ROUNDED
   // ONES CANNOT STAND IN FOR. Upstream's AF2 oracle reduces the PAE head's 64 logits a pair per chain and per
   // chain pair (cuda/rfd4p/src/oracle.h reads `<stem>_raw_confidences.json` and `<stem>_pae_logits.f32`), where
@@ -358,10 +375,40 @@ int foldInput(const std::string& dir, const std::string& out, int recycles) {
     for (int i = 0; i < L; ++i) { j += i ? ", " : ""; j += std::to_string(ri[i] + 1); }
     j += "]}\n";
     writeWhole(stem + "_confidences.json", j.data(), j.size());
+    // the summary, in cuda/af2's layout: chain_ptm, chain_iptm (a complex), chain_pair_iptm, chain_pair_pae_min and
+    // chain_plddt, each in chain order, then the global three
+    auto num = [](double v) { char b[32]; if (std::isfinite(v)) snprintf(b, sizeof b, "%.4f", v); else snprintf(b, sizeof b, "null"); return std::string(b); };
+    auto list = [&](const char* key, const std::vector<double>& v) {
+      std::string r = std::string("\"") + key + "\": [";
+      for (size_t a = 0; a < v.size(); ++a) r += (a ? ", " : "") + num(v[a]);
+      return r + "], ";
+    };
+    auto square = [&](const char* key, const std::vector<double>& m) {
+      std::string r = std::string("\"") + key + "\": [";
+      for (int a = 0; a < nc; ++a) {
+        r += a ? ", [" : "[";
+        for (int b = 0; b < nc; ++b) r += (b ? ", " : "") + num(m[(size_t)a * nc + b]);
+        r += "]";
+      }
+      return r + "], ";
+    };
+    std::vector<double> paeMin((size_t)nc * nc, INFINITY), chainPlddt(nc, 0), count(nc, 0);
+    for (int i = 0; i < L; ++i) {
+      chainPlddt[chainLayout.of[i]] += plddt[i]; count[chainLayout.of[i]] += 1;
+      for (int j = 0; j < L; ++j) {
+        double& m = paeMin[(size_t)chainLayout.of[i] * nc + chainLayout.of[j]];
+        m = std::min(m, (double)pae[(size_t)i * L + j]);
+      }
+    }
+    for (int a = 0; a < nc; ++a) chainPlddt[a] /= count[a];
+    std::string sj = "{" + list("chain_ptm", chainScores.ptm) + (nc > 1 ? list("chain_iptm", chainScores.iptm) : "")
+                     + square("chain_pair_iptm", chainScores.pair) + square("chain_pair_pae_min", paeMin)
+                     + list("chain_plddt", chainPlddt);
     char s[160];
-    int n = snprintf(s, sizeof s, "{\"ptm\": %.4f, \"iptm\": %s, \"mean_plddt\": %.2f}\n", ptm,
-                     std::isfinite(iptm) ? std::to_string(iptm).c_str() : "null", mean);
-    writeWhole(stem + "_summary_confidences.json", s, n);
+    snprintf(s, sizeof s, "\"ptm\": %.4f, \"iptm\": %s, \"mean_plddt\": %.2f}\n", ptm,
+             std::isfinite(iptm) ? std::to_string(iptm).c_str() : "null", mean);
+    sj += s;
+    writeWhole(stem + "_summary_confidences.json", sj.data(), sj.size());
   }
   printf("mean pLDDT %.2f  pTM %.4f", mean, ptm);
   if (chains) printf("  ipTM %.4f", iptm);
