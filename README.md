@@ -74,7 +74,8 @@ research:
   the [terms](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md).
 - **AlphaFold 2** is under DeepMind's
   [CC BY 4.0 parameters licence](https://github.com/google-deepmind/alphafold/blob/main/WEIGHTS_LICENSE).
-- **RFD4-Proteina** is NVIDIA's, under NVIDIA's terms.
+- **RFD4-Proteina**'s weights are [BSD 3-Clause](https://huggingface.co/nvidia/RFD4-Proteina/blob/main/LICENSE) (the Institute for Protein Design, University of
+  Washington; released by NVIDIA).
 
 ## Is it right? The gates
 

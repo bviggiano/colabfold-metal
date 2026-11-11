@@ -217,4 +217,21 @@ All of it applied. `mac-split` is merged into `main` (fast-forward).
 - **LocalFold `split-native`:** the worker gate scores with `<native>/af3/score.py`, so `metal/` alone is enough.
   `--help` prints usage. `cf-bioemu2` is now a console script, and it ships in the Linux wheel too. The pins are at
   `a01ef2f` and `1504173`. `check-native-worker.py --offline` passes on the A100.
-- **Still open:** RFD4P's Mac baseline. It needs the weights, which means NVIDIA's terms, and that is the user's call.
+- **RFD4P's weights: no longer blocked.** The user accepted their terms. They turn out to be BSD 3-Clause (the
+  Institute for Protein Design, per `nvidia/RFD4-Proteina`'s LICENSE). `cf-fetch rfd4p` (`cpp/featurise/fetch-weights
+  rfd4p`) now downloads the int8 bundle into `~/.cache/localfold/model-rfd4p-int8`, pinned to the commit LocalFold's
+  manifest came from. `cf-rfd4p --job` with no `--bundle`/`--int8` fetches it, and `rfd4p/gate.py` fetches its
+  default. On the A100 a fresh fetch is byte-identical to the baselined bundle, and the gate passes.
+
+### For the Mac, next
+
+`rfd4p/main.mm` has the same default and a new `--weights-dir=`, and has **not been compiled**:
+
+```
+git pull && bash build.sh featurise rfd4p
+cpp/featurise/fetch-weights rfd4p                          # ~470 MB
+./cf-rfd4p --job=cpp/rfd4p/featurise/gate-flat.json --out=/tmp/flat.pdb --seed=1   # no bundle named: must find it
+python3 rfd4p/gate.py --write && python3 rfd4p/gate.py     # record this chip's baseline, then every case must repeat
+```
+
+Commit the baseline (`rfd4p/gate-baseline.<chip>.json`) on `mac-split` and log the result here.
