@@ -2,8 +2,8 @@
 ligand and an atomised modified residue, DNA and modified bases, AF3's kitchen sink, a glycan, 5CAJ and
 barnase-barstar with their crystals as templates - folded by ./cf-af3 and scored the same way.
 
-    python3 metal/af3/gate.py                   # against metal/af3/gate-baseline.<chip>.json (this chip's: metal/gate_baseline.py)
-    python3 metal/af3/gate.py --write           # re-record it
+    python3 af3/gate.py                         # against af3/gate-baseline.<chip>.json (this chip's: gate_baseline.py)
+    python3 af3/gate.py --write                 # re-record it
     python3 af3/gate.py --only=boltz2,af3-6mrr
 
 Each case is held to this Mac's own baseline (0.05 A, 0.5 pLDDT, as the CUDA gate holds its) and REPORTED beside the
@@ -22,6 +22,9 @@ import subprocess
 import sys
 import tempfile
 
+if "-h" in sys.argv or "--help" in sys.argv:   # (the usage above, before anything runs)
+    sys.exit(__doc__)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)   # (this repository; the CUDA gate it reads is its copy in cuda/)
 sys.path.insert(0, os.path.join(REPO, "cuda", "af3"))
@@ -32,7 +35,7 @@ BIN = os.path.join(REPO, "cf-af3")
 FEATURISE = os.path.join(REPO, "cpp", "featurise", "af3-featurise")
 sys.path.insert(0, os.path.dirname(HERE))
 import gate_baseline  # noqa: E402
-BASELINE = gate_baseline.baseline(HERE, write="--write" in sys.argv)   # (this chip's: metal/gate_baseline.py)
+BASELINE = gate_baseline.baseline(HERE, write="--write" in sys.argv)   # (this chip's: gate_baseline.py)
 A100 = cuda_gate.BASELINE
 TMP = os.environ.get("GATE_TMP", os.path.join(tempfile.gettempdir(), "metal-af3-gate"))
 AF3_BUNDLE = os.path.join(REPO, "model-af3-int5")
