@@ -137,3 +137,70 @@ to apply to colabfold-cuda.
 ## Log
 
 (Mac agent: append what you ran, on which chip, what passed, what you changed, and what is open.)
+
+### 2026-11-10, Apple M2 (16 GB), macOS 13.2.1, Apple clang 14.0.3 (SDK 13.3) - branch `mac-split`
+
+**Builds, after two fixes to shared C++.** `bash build.sh featurise af3 af2 ef2 bioemu2 rfd4p bench selftest` writes
+all seven binaries and the featurisers.
+- `8f08b07`: `derive.sh` refused `metrics.h`. The shared `cpp/rfd4p/src/{metrics.h,generate.cuh}` and the two probes
+  in `cpp/rfd4p/featurise/` included `../../../rfd4p/src/{superpose,symmetry,assign}.h`: colabfold-cuda's own CUDA
+  port directory, which this repository does not have. The three are host-only. They now live in
+  `cpp/rfd4p/src/`, included as siblings (`"superpose.h"`), with the probes using `"../src/..."`.
+  **colabfold-cuda:** `git mv rfd4p/src/{assign,superpose,symmetry}.h cpp/rfd4p/src/`, the same four include
+  lines, and `build.sh:96`'s `"$here"/rfd4p/src/{assign,superpose}.h` changed to `"$here"/cpp/rfd4p/src/...`. Nothing else in
+  colabfold-cuda names them; `generate.cuh` still reaches `../../../rfd4p/src/{decoder,sampler}.cuh`, which is right
+  there and is cut out here by `metal-extract-host.py`.
+- `30a59fa`: the RFD4P featuriser did not compile here. `std::to_chars` for a double is unavailable below macOS
+  13.3, which affects `bcif.h`, `fresh.h`, `selection.h` and `oracle.h`. Separately, two lambdas captured a structured
+  binding (`conditions.h:432`, `featurise.cpp:1534`), which is C++20 and refused by clang 14 at `-std=c++17`.
+  - The fix is `lf::toCharsShortest` in `jsnum.h`: `std::to_chars` itself off Apple, and the same text on Apple. It
+    agreed on 40,011 doubles, including random bit patterns, subnormals and the extremes.
+  - `cif.h` includes `jsnum.h`.
+  - The lambdas capture `&label = label` and `&key = key`.
+  - Off Apple the output bytes cannot change.
+  - **colabfold-cuda:** apply the commit as it stands (`git show 30a59fa -- cpp | git apply` in colabfold-cuda).
+
+**Gates.** Each was run alone, under a watchdog that kills it below 15% free memory.
+
+| | result |
+|---|---|
+| `cf-selftest` | all passed |
+| `af3/gate.py --only=boltz2,protenix2,intellifold2,rosettafold3,openbind0,opendde,mol1,chai1` | **10/10 ok** against `gate-baseline.m2.json`. The `af3` model's cases were not run. |
+| `af2/gate.py` | **7/7 ok**, served arm 9/9 at 0.0000 A against each case's cold fold |
+| `ef2/gate.py` | **8/8 ok**, served 9/9 at 0.0000 A, **after `5424f05`** |
+| `bench/gate.py` | ok, every shape within 1.02x of the M2's times |
+| `rfd4p/gate.py` | **not recorded: no weights on this Mac** (below). Its refusal arm passes: 23/23. |
+| `cf-af3` direct / `--batch` / `--serve`+`--server` | the same 573 atoms, byte for byte (boltz2, seed 1, pLDDT 96.50) |
+| `fetch-weights boltz2` | ok |
+| LocalFold `split-native`, `tools/check-native-worker.py --offline --no-af3` | **native worker: ok**, after `e1beebb`. Every fold is in band, and the page arm is live for protenix2, monomer and three ESMFold2s. |
+| `python/build_wheel_macos.sh`, then pip install into a clean venv | builds `localfold-0.1.0-py3-none-macosx_13_0_arm64.whl`. `cf-af3`, `cf-af2`, `cf-ef2` and `cf-fetch` all answer. |
+
+**What else needed a change:**
+- **`5424f05`, `ef2/gate.py` (SHARED):** the two-rank case called `nvidia-smi` to count GPUs, and that crashed the gate
+  on a Mac. On `METAL` the case is now skipped, since Metal's `cf-ef2` takes no `--gpus`. In colabfold-cuda this line
+  is a no-op; add it there too to keep the two files identical.
+- **`9f295c3`, fixtures (no colabfold-cuda change):** the split left out the twelve RFD4P inputs, `fixtures/examples/*.cif.zst`
+  and `fixtures/rcsb/*`. They are copied byte for byte from colabfold-cuda. Without them, every RFD4P case that reads a
+  structure, and most refusals, fail before the featuriser runs. The refusal arm, which reads `.cif.zst`, now passes,
+  so item 3's `.cif.zst` input works on a Mac.
+- **`e1beebb`, `af2/main.mm` (Metal only):** Metal's AF2 never wrote the chain-level scores, so the worker gate failed all
+  ten AF2 cases on `chain scores None`. This predates the split. It now writes `chain_ptm`, `chain_iptm` (for a
+  complex), `chain_pair_iptm`, `chain_pair_pae_min` and `chain_plddt`, as `cuda/af2` does, through `cpp/featurise/ptm.h`.
+  - One chain: the chain pTM is the pTM.
+  - A complex: the interface term is taken on the host from re-projected logits, as `metal/ef2` does.
+  - Checked: 6MRR's `chain_ptm` is 0.6098, its pTM. 1BRS's `chain_iptm` (0.0817) equals the global ipTM, as two chains
+    require. The folds themselves are unchanged.
+
+**Open:**
+- **RFD4P's baseline.** `~/.cache/localfold/model-rfd4p-int8` is absent here, and LocalFold's
+  `model-rfd4p-int8/` holds only `manifest.json` and `config.json`, with no `shards/`. Fetching the shards means accepting
+  NVIDIA's terms, which is for the user to do. After that: `python3 rfd4p/gate.py --write && python3 rfd4p/gate.py`.
+- **LocalFold `split-native`, three small things (not changed here):**
+  - The worker gate scores RMSD with `cuda/af3/score.py`, so a Mac needs the `cuda` submodule too. Without it, every
+    RMSD reads `None` and the gate fails. The handoff's `--recurse-submodules` covers this. `metal/af3/score.py` is the
+    same file and would remove the need.
+  - The wheel ships `bin/cf-bioemu2` but has no `cf-bioemu2` console script in `pyproject.toml`, where the brief
+    says it installs one.
+  - The `metal` pin (`ba54a76`) wants bumping past this branch once it is merged.
+- **Tooling:** `af3/gate.py --help` and `tools/check-native-worker.py --help` both start a full run. Neither reads
+  `--help`.
