@@ -1,7 +1,7 @@
 // RFD4-Proteina on Metal: a job file in, a design out, in one process with no JavaScript.
 //
 //   bash metal/build.sh rfd4p
-//   ./cf-rfd4p --job=<spec.json> --bundle=model-rfd4p-int8 [--out=design.pdb|.cif]
+//   ./cf-rfd4p --job=<spec.json> [--bundle=model-rfd4p-int8] [--out=design.pdb|.cif]   (no bundle: fetched)
 //       [--designs=N] [--seed=N] [--f32]
 //
 // The spec is read and featurised by `cuda/rfd4p/featurise/featurise.cpp` LINKED IN (the same object cuda/rfd4p
@@ -515,6 +515,7 @@
 //   * the whole trunk and the decoder CHAINED, reported at 2e-6 and 1e-4;
 //   * the sampler against the reference's own per-step trajectory at 1e-4.
 #include "rfd4p.h"
+#include "fetch.h"       // (cpp/featurise: a --job naming no bundle fetches the published one)
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -579,7 +580,7 @@ double checkFn(const char* label, const std::string& key, const float* ours, siz
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string input, bundle, oracle, encDir, genDir, outPath, job, workDir, seed, metricsPath, dumpSample;
+  std::string input, bundle, oracle, encDir, genDir, outPath, job, workDir, seed, metricsPath, dumpSample, weightsDir;
   std::vector<std::string> featuriserArgs;
   int recycles = 0, repeat = 0;
   std::string refold;
@@ -588,6 +589,7 @@ int main(int argc, char** argv) {
     const char* a = argv[i];
     if (!strncmp(a, "--bundle=", 9)) bundle = a + 9;
     else if (!strncmp(a, "--int8=", 7)) bundle = a + 7;          // (cuda/rfd4p's name for the published bundle)
+    else if (!strncmp(a, "--weights-dir=", 14)) weightsDir = a + 14;
     else if (!strncmp(a, "--oracle=", 9)) oracle = a + 9;
     else if (!strncmp(a, "--encoder=", 10)) encDir = a + 10;
     else if (!strncmp(a, "--gen=", 6)) genDir = a + 6;
@@ -638,7 +640,16 @@ int main(int argc, char** argv) {
     }
   }
   if (!job.empty()) {
-    if (bundle.empty()) { fprintf(stderr, "--job= needs --bundle=<model-rfd4p-int8>\n"); return 2; }
+    // (no bundle named: the published int8, fetched into the weights directory the first time - cpp/featurise/fetch.h,
+    // `--weights-dir=` else ~/.cache/localfold - as every other port's --model is)
+    if (bundle.empty()) {
+      try {
+        bundle = lf::fetch::model(weightsDir.empty() ? lf::fetch::home() : weightsDir, "rfd4p").dirs[0];
+      } catch (const std::exception& e) {
+        fprintf(stderr, "%s\n", e.what());
+        return 2;
+      }
+    }
     if (workDir.empty()) workDir = job + ".featurised";
     // 🔴 THE FEATURISER READS THE PUBLISHED LAYOUT (`<dir>/shards/<file>`) AND A LOCAL EXPORT IS FLAT.
     // `tools/export_rfd4p_model.py` writes manifest.json beside its shards; the deployed bundle the port fetches
@@ -689,7 +700,7 @@ int main(int argc, char** argv) {
   }
 
   if (input.empty() || bundle.empty()) {
-    fprintf(stderr, "usage: cf-rfd4p --job=<spec.json|.yaml> --bundle=<model-rfd4p-int8> [--out=design.pdb|.cif]\n"
+    fprintf(stderr, "usage: cf-rfd4p --job=<spec.json|.yaml> [--bundle=<model-rfd4p-int8>] [--weights-dir=<dir>] [--out=design.pdb|.cif]\n"
                     "         [--designs=N] [--seed=N] [--metrics=<file.json>]\n"
                     "         [--dump-sample=<dir>] [--refold[=af3|af2]] [--recycles=N] [--repeat=N]\n"
                     "         [--no-insertion] [--f32]\n"
