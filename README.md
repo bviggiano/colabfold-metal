@@ -94,7 +94,7 @@ records one.
 
 🔴 **This repository has not yet been built on a Mac since it was split out of LocalFold** (2026-11-10). Its paths
 were rewritten for standalone use, and its gates' cases were checked to resolve, on a machine without Metal. Build it
-and run the gates before relying on it.
+and run the gates before relying on it ([`docs/HANDOFF-SPLIT.md`](docs/HANDOFF-SPLIT.md) is the list).
 
 ## How it fits with LocalFold and colabfold-cuda
 

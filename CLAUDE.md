@@ -5,8 +5,8 @@ is the full record (the layout, the gates' numbers, speed, memory, and the traps
 how to work here.
 
 🔴 **Not built on a Mac since the split.** Its paths were rewritten for standalone use and its gates' cases were
-checked to resolve on a machine without Metal. The first job on a Mac is `bash build.sh featurise af3 af2 ef2`
-and the three gates below.
+checked to resolve on a machine without Metal. **[`docs/HANDOFF-SPLIT.md`](docs/HANDOFF-SPLIT.md) is the first job
+on a Mac**: what changed, what each change could break, what to run, and a Log to report back in.
 
 ## The rules of this repository
 

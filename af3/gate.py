@@ -4,7 +4,7 @@ barnase-barstar with their crystals as templates - folded by ./cf-af3 and scored
 
     python3 metal/af3/gate.py                   # against metal/af3/gate-baseline.<chip>.json (this chip's: metal/gate_baseline.py)
     python3 metal/af3/gate.py --write           # re-record it
-    python3 metal/af3/gate.py --only=boltz2,af3-6mrr
+    python3 af3/gate.py --only=boltz2,af3-6mrr
 
 Each case is held to this Mac's own baseline (0.05 A, 0.5 pLDDT, as the CUDA gate holds its) and REPORTED beside the
 A100's (cuda/af3/gate-baseline.json): a fold does not reproduce to the digit on another GPU, so the A100's numbers
