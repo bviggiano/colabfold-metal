@@ -264,7 +264,12 @@ void Model::loadBundle(const std::string& dir, const std::string& prefix,
   std::vector<void*> maps;
   for (auto& [file, entries] : byFile) {
     size_t n;
-    void* raw = mapFile(dir + "/" + file, &n);
+    // (a bundle as published keeps its shards under `shards/`, a local export beside manifest.json - cf-fetch rfd4p
+    // writes the first; either is read)
+    std::string path = dir + "/" + file;
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 && stat((dir + "/shards/" + file).c_str(), &st) == 0) path = dir + "/shards/" + file;
+    void* raw = mapFile(path, &n);
     auto rl = residentByFile.find(file);
     if (rl != residentByFile.end()) {          // its resident tensors read where they lie: the shard stays mapped
       bundleMaps[prefix].push_back(raw);
