@@ -14,14 +14,36 @@
 static std::string shim(const std::string& leaf) {
   return (M.has("f/lm/combine") ? "f/lm/" : "c/lm/") + leaf;
 }
+// the tower asks for a tensor by an exported bundle's name, c/blocks/<layer>/<module>/<leaf>; af3-any-model's ESM-C blob
+// (lm/esmc.bin.zst, read as published: Model::loadBlobResident) names it c/esmc/blocks/<module>/<layer>/<leaf>, and
+// c/esmc/<name> outside the blocks (cuda/ef2/src/ops.cuh's towerKey)
+std::string towerKey(const std::string& name) {
+  if (M.has(name) || M.isResident(name) || !M.has("c/esmc/embed/weights")) return name;
+  if (!name.rfind("c/blocks/", 0)) {
+    size_t a = name.find('/', 9), b = name.find('/', a + 1);
+    return "c/esmc/blocks/" + name.substr(a + 1, b - a - 1) + "/" + name.substr(9, a - 9) + name.substr(b);
+  }
+  return "c/esmc/" + name.substr(2);
+}
+static const float* towerF(const std::string& name) { return M.f(towerKey(name)); }
 // a block matrix as float16: its own copy, or - a RESIDENT tower (ESM-C 6B, its codes kept in the mapped shards:
-// Model::loadBundle's `resident`) - expanded into scratch for this one GEMM
+// Model::loadBundle's `resident`, or the blob's int8 [in, out] with a float32 scale a column) - expanded into scratch for
+// this one GEMM
 static const half* towerW(const std::string& name) {
-  if (!M.isResident(name)) return M.h(name);
-  half* w = scratch<half>("tower.w16", M.len(name));
-  M.expand(name, w);
+  const std::string k = towerKey(name);
+  if (M.hasInt8(k)) {
+    const Model::Int8Matrix& m = M.int8(k);
+    half* w = scratch<half>("tower.w16", m.rows * (size_t)m.cols);
+    int g = (int)((m.rows + m.rowBlocks - 1) / m.rowBlocks);
+    run1d("ef2_expand8", m.rows * (size_t)m.cols, Expand8Args{m.codes, m.scales, w, (uint)m.rows, (uint)m.cols, (uint)g, 0});
+    return w;
+  }
+  if (!M.isResident(k)) return M.h(k);
+  half* w = scratch<half>("tower.w16", M.len(k));
+  M.expand(k, w);
   return w;
 }
+static bool towerResident(const std::string& name) { const std::string k = towerKey(name); return M.isResident(k) || M.hasInt8(k); }
 static void towerLin(const half* X, const std::string& name, float* Y, size_t rows, int in, int out, float alpha = 1.f, float beta = 0.f,
                      const char* label = nullptr) {
   Gemm g{}; g.X = X; g.tx = F16; g.W = towerW(name); g.tw = F16; g.Y = Y; g.ty = F32; g.rows = rows; g.in = in; g.out = out;
@@ -31,8 +53,8 @@ static void towerLin(const half* X, const std::string& name, float* Y, size_t ro
 // fc1 with its gate and up columns interleaved for gemmSwiglu: in place once for a decoded tower, into scratch for a
 // resident one
 static const half* towerFc1(const std::string& name, int C, int ffn) {
-  if (M.isSwiglu(name)) return towerW(name);
-  if (!M.isResident(name)) return swigluPairsInPlace(name, C, ffn);
+  if (M.has(name) && M.isSwiglu(name)) return towerW(name);
+  if (!towerResident(name)) return swigluPairsInPlace(towerKey(name), C, ffn);
   half* w = const_cast<half*>(towerW(name));
   if (ffn % 8 == 0 && ffn <= 8192) {
     run(ffn <= 4096 ? "ef2_interleave8_inplace" : "ef2_interleave8_inplace_wide",
@@ -53,17 +75,17 @@ static void esmcBlock(const Esmc& e, float* x, half* xn, const int* seq, int lay
   if (C % 64 == 0 && C <= 1152) {
     size_t sgs = R <= 256 ? 2 : 8;
     run("ef2_qk_norm_rope", Grid{(uint32_t)((R + sgs - 1) / sgs), 2, 1}, (uint32_t)(sgs * 32),
-        QkNormRopeArgs{qkv, M.f(B + "q_norm/scale"), M.f(B + "k_norm/scale"), q, k, (uint)R, (uint)C});
+        QkNormRopeArgs{qkv, towerF(B + "q_norm/scale"), towerF(B + "k_norm/scale"), q, k, (uint)R, (uint)C});
   } else {
-    layerNorm(qkv, q, R, C, M.f(B + "q_norm/scale"), nullptr, 1e-5f, 3 * C, C);
-    layerNorm(qkv + C, k, R, C, M.f(B + "k_norm/scale"), nullptr, 1e-5f, 3 * C, C);
+    layerNorm(qkv, q, R, C, towerF(B + "q_norm/scale"), nullptr, 1e-5f, 3 * C, C);
+    layerNorm(qkv + C, k, R, C, towerF(B + "k_norm/scale"), nullptr, 1e-5f, 3 * C, C);
     run1d("ef2_rope", R * 32, RopeArgs{q, k, (uint)R, (uint)H, (uint)C, 0});
   }
   half* ctx = scratch<half>("esmc.ctx", prows * C);
   run("ef2_esmc_attend", Grid{(uint32_t)((R + 31) / 32), (uint32_t)H, 1}, 128,
       EsmcAttendArgs{q, k, qkv + 2 * C, seq, ctx, (uint)R, (uint)C, (uint)(3 * C), 0});
   towerLin(ctx, B + "attn_out/weights", x, prows, C, C, 1.f / e.residualScale, 1.f, "esmc attn_out");
-  layerNorm(x, xn, R, C, M.f(B + "ffn_norm/scale"), M.f(B + "ffn_norm/offset"));
+  layerNorm(x, xn, R, C, towerF(B + "ffn_norm/scale"), towerF(B + "ffn_norm/offset"));
   half* g = scratch<half>("esmc.g", prows * e.ffn);
   gemmSwiglu(xn, towerFc1(B + "fc1/weights", C, e.ffn), g, prows, C, e.ffn);
   towerLin(g, B + "fc2/weights", x, prows, e.ffn, C, 1.f / e.residualScale, 1.f, "esmc fc2");
@@ -73,12 +95,15 @@ void languageModel(const Esmc& e, const int* ids, const int* seq, const int* tok
   size_t R = e.rows, prows = (R + 15) / 16 * 16; int C = e.model, P = e.pair;
   float* single = scratch<float>("shim.single", std::max<size_t>(prows, 1) * P);
   if (R > 0) {
-    // the mix weights, a softmax of a constant
+    // the mix weights, a softmax of a constant - which af3-any-model's blob holds already taken (f/lm/combineSoftmaxed)
     std::vector<float> mix(M.len(shim("combine")));
     { const float* cmb = M.hostF(shim("combine")); float mx = -INFINITY, s = 0;
-      for (size_t i = 0; i < mix.size(); ++i) mx = std::max(mx, cmb[i]);
-      for (size_t i = 0; i < mix.size(); ++i) { mix[i] = expf(cmb[i] - mx); s += mix[i]; }
-      for (auto& m : mix) m /= s; }
+      if (M.meta("f/lm/combineSoftmaxed", 0) != 0) for (size_t i = 0; i < mix.size(); ++i) mix[i] = cmb[i];
+      else {
+        for (size_t i = 0; i < mix.size(); ++i) mx = std::max(mx, cmb[i]);
+        for (size_t i = 0; i < mix.size(); ++i) { mix[i] = expf(cmb[i] - mx); s += mix[i]; }
+        for (auto& m : mix) m /= s;
+      } }
     float* acc = scratch<float>("shim.acc", prows * P);
     half* attnXn = scratch<half>("esmc.xn", prows * C);
     half* ctx = scratch<half>("esmc.ctx", prows * C);
@@ -88,7 +113,7 @@ void languageModel(const Esmc& e, const int* ids, const int* seq, const int* tok
       fill(attnXn + R * C, 0, (prows - R) * C * sizeof(half));
       fill(ctx + R * C, 0, (prows - R) * C * sizeof(half));
     }
-    run1d("ef2_embed", R * C, EmbedArgs{ids, M.f("c/embed/weights"), x, (uint)R, (uint)C});
+    run1d("ef2_embed", R * C, EmbedArgs{ids, towerF("c/embed/weights"), x, (uint)R, (uint)C});
     if (C <= 1152 && (C & 3) == 0) {
       float* mixXn = scratch<float>("shim.mixXn", prows * C);
       if (prows > R) fill(mixXn + R * C, 0, (prows - R) * C * sizeof(float));
@@ -99,12 +124,12 @@ void languageModel(const Esmc& e, const int* ids, const int* seq, const int* tok
       for (int l = 0; l < e.layers; ++l) {
         std::string B = "c/blocks/" + std::to_string(l) + "/";
         run("ef2_shim_norm_acc", gRows, (int)(sgs * 32),
-            ShimNormAccArgs{x, ss, so, M.f(B + "attn_norm/scale"), M.f(B + "attn_norm/offset"), nullptr,
+            ShimNormAccArgs{x, ss, so, towerF(B + "attn_norm/scale"), towerF(B + "attn_norm/offset"), nullptr,
                             mixXn, attnXn, (uint)R, (uint)C, l == 0 ? 1u : 0u, mix[l]});
         esmcBlock(e, x, attnXn, seq, l);
       }
       run("ef2_shim_norm_acc", gRows, (int)(sgs * 32),
-          ShimNormAccArgs{x, ss, so, nullptr, nullptr, M.f("c/final_norm/scale"),
+          ShimNormAccArgs{x, ss, so, nullptr, nullptr, towerF("c/final_norm/scale"),
                           mixXn, attnXn, (uint)R, (uint)C, 0u, mix[e.layers]});
       lin(attnXn, shim("projection/weights"), acc, prows, C, P);
     } else {
@@ -118,12 +143,12 @@ void languageModel(const Esmc& e, const int* ids, const int* seq, const int* tok
       for (int l = 0; l < e.layers; ++l) {
         std::string B = "c/blocks/" + std::to_string(l) + "/";
         layerNormDual(x, xn, M.f(shim("norm/scale")), M.f(shim("norm/offset")),
-                      attnXn, M.f(B + "attn_norm/scale"), M.f(B + "attn_norm/offset"), R, C);
+                      attnXn, towerF(B + "attn_norm/scale"), towerF(B + "attn_norm/offset"), R, C);
         lin(xn, shim("projection/weights"), acc, prows, C, P, l ? 1.f : 0.f, nullptr, mix[l]);
         esmcBlock(e, x, attnXn, seq, l);
       }
       float* last = scratch<float>("esmc.last", prows * C);
-      layerNorm(x, last, R, C, M.f("c/final_norm/scale"), nullptr);
+      layerNorm(x, last, R, C, towerF("c/final_norm/scale"), nullptr);
       mixIn(e.layers, last);
     }
     lin(acc, shim("downproject/weights"), single, prows, P, P, 0.f, M.f(shim("downproject/bias")));

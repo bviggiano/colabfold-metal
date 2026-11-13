@@ -11,6 +11,9 @@ struct StackColsArgs { CP(half) a; CP(half) b; CP(half) c; DP(half) out; uint ro
 
 // ---------------------------------------------------------------- the language model
 struct EmbedArgs { CP(int) ids; CP(float) table; DP(float) x; uint rows, C; };
+// af3-any-model's ESM-C 6B blob: a resident int8 [rows][out] matrix (a float32 scale per output channel and block of g
+// rows, any alignment) expanded to half [rows][out] (af3's af3_expand8, for ESM2 3B)
+struct Expand8Args { CP(uchar) codes; CP(uchar) scales; DP(half) w; uint rows, out, g, pad; };
 struct RopeArgs { DP(float) x; DP(float) y; uint rows, heads, ld, pad; };
 struct QkNormRopeArgs { CP(float) qkv; CP(float) qScale; CP(float) kScale; DP(float) q; DP(float) k; uint rows, C; };
 struct ShimNormAccArgs {
