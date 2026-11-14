@@ -146,6 +146,9 @@ struct CentroidArgs { CP(float) x; CP(float) mask; DP(float) c; u64 atoms; };
 struct AugmentArgs { DP(float) x; DP(float) noisy; CP(float) mask; CP(float) c; CP(float) rot; CP(u64) seeds; u64 atoms, total; uint step;
                      float injected; };
 struct EulerArgs { DP(float) x; CP(float) noisy; CP(float) den; u64 n; float scale; uint pad; };
+// boltz2's realign, a sample a threadgroup: noisy rigid-aligned onto the denoiser's answer over the weighted atoms, and
+// the Euler step from there - out = aligned + coef (aligned - target)
+struct RigidAlignArgs { CP(float) noisy; CP(float) target; CP(float) w; DP(float) out; u64 atoms; float coef; uint pad; };
 
 // ---------------------------------------------------------------- the confidence head
 // each pair's distogram bin (-1: none) and squared distance, once a pair

@@ -271,6 +271,78 @@ What was tried and **lost**, so nobody repeats it blind:
   simdgroups a threadgroup (1.04x), 64 x 128 or 128 x 64 tiles (spilled registers), MPS (level at best, more error),
   a "skinny" GEMM reading W straight into the matrix units (uncoalesced), register prefetch (2.43 -> 1.48 TFLOP/s).
 
+🔴 **A STEP THAT WAITS FOR THE HOST IDLES THE GPU ~0.45 ms, AND BOLTZ-2'S SAMPLER DID IT 200 TIMES A FOLD
+(2026-11-14).** Its realign - the noisy copy rigid-aligned onto the denoiser's answer - ran on the host in float64
+between a `sync()` and the next step's first commit. Measured with the union of the command buffers' GPU spans on an
+M5: the diffusion was **93% busy at 64 tokens, 95% at 128, 97% at 255**, about 100 ms idle a fold whatever the length.
+Committing sooner after the wait recovers none of it (a first commit after 1, 4, 8, 16 or 32 dispatches instead of 128:
+the same idle and the same bytes out), so it is the round trip and the GPU's restart, not the encoding. The alignment
+is a kernel now (`af3_rigid_align`, a sample a threadgroup: centroids, covariance, and the rotation as the leading
+eigenvector of Horn's 4 x 4 quaternion matrix by Jacobi - nothing squared, so float is enough: within 1e-5 of the
+coordinates' scale of rigid.cuh's float64 Kabsch over 4000 random cases, 3 to 3000 atoms, noise 0.01 to 2560 A).
+`LOCALFOLD_RIGID_HOST=1` is the control. Boltz-2, 200 steps, host against kernel, interleaved three times:
+
+| tokens | M5 diffusion ms | M5 fold ms | M2 diffusion ms |
+|---:|---|---|---|
+| 32 | 1146 -> 1071 | 1290 -> 1216 | |
+| 64 | 1383 -> 1313 | 1688 -> 1618 (-4.2%) | 4842-4885 -> 4792-4846 |
+| 128 | 1957-1975 -> 1883-1905 | 2978-3007 -> 2907-2927 (-2.4%) | 8686-9051 -> 8566-8837 |
+| 255 | 3827-3901 -> 3790-3858 | level (the trunk's drift is larger) | |
+
+Both gate cases hold on both chips (M5 `boltz2-6mrr` 0.574 A / 96.61 against the host arm's 0.573 / 96.59,
+`boltz2-5caj-template` 0.533 / 97.58 against 0.534 / 97.59; M2 0.573 / 96.60 and 0.533 / 97.59). 🔴 A fold the model
+has not determined moves, as it does for any last-place change: the single-sequence 5CAJ prefix at pLDDT 31-55 differs
+by 0.04 A rms at 32 residues and 1.7 A at 255 between the two arms. ESMFold2's sampler aligns on the host too, but
+its whole step is host-driven (the noise is the host's seeded stream) and it runs 11 steps, so it was left.
+
+**And what the same pass ruled out on the M5 (Boltz-2, 5CAJ's 255 residues, whole folds interleaved).** No forced
+`LOCALFOLD_GEMM_TILE` beats the launcher's choice at 64, 128 or 255 tokens (32x128 is level within drift; every other
+tile loses 2-60%), and no `LOCALFOLD_ATTN_TILE` either. The diffusion's large products are at 10.5-10.6 TFLOP/s in
+place. What is left of a step at 255 tokens is its small dispatches - two `af3_ada_ln_768` a block cost 17 us each by
+`LOCALFOLD_DUP` (4.3% of the diffusion), and a second attention dispatch costs 3 us, so attention is starved rather
+than slow. 🔴 **A SHORT FOLD'S DIFFUSION IS BOUND BY READING ITS WEIGHTS, NOT BY ARITHMETIC OR DISPATCH COUNT.** A
+transformer block's five products read 15.3 MB of half weights, 368 MB a step, and up to 64 rows a product takes the
+time its weight matrix takes to arrive: `cf-bench 3072 32 768` (3000 reps) is 0.033 ms, 4.7 MB at ~140 GB/s, and
+scales with K and with the width alike (0.006 / 0.017 / 0.033 / 0.071 ms at K 192 / 384 / 768 / 1536); 64 rows cost
+0.036 ms, and only from 128 rows (0.055 ms, 11.0 TFLOP/s) is it the matrix units. In the fold at 32 tokens the
+duplicates cost the same - a second swiglu 34 us, a second up-gate 17 us - so ~2.7 ms of a 5.4 ms step is weight
+traffic that no tile changes. Switching kernels is not a cost: a no-op dispatch of another pipeline before each
+duplicate adds 1.5-2.3 us. 🔴 And the per-dispatch profile over-reads small dispatches by ~5 us each (a command buffer
+apiece): its sum at 32 tokens is 1373 ms where the unprofiled diffusion is 1146, and `af3_ada_ln_768` reads 13 us
+there against 3.4 us by `LOCALFOLD_DUP`. Rank small kernels by the duplicate, not the profile.
+
+🔴 **EVERY ALLOCATION WAITED FOR THE GPU, BECAUSE A COUNTER WRAPPED (found 2026-11-14 on ESMFold2, fixed in core).**
+`release()` added a buried buffer's allocation SIZE to `buried` and `bury()` subtracted the buffer's LENGTH, 64 KB
+more, so the unsigned total wrapped at the first burial and `alloc()`'s `if (buried >= bound) sync()` - meant for 128 MB
+of released buffers still in flight - was true from then on: every scratch buffer, every derived weight and every
+upload table waited for everything issued. **256 waits in a 64-residue ESMFold2 run and 740 in a Boltz-2 run; 39 and
+49 with the count right**, the same bytes out (ESMFold2 at 64 / 128 / 255 residues and Boltz-2 at 64 / 128 / 255
+tokens, `cmp`), the same peak. Each wait is the round trip above. Whole process, old against new:
+
+| | M5 | M2 |
+|---|---|---|
+| ESMFold2, 64 residues | 0.39 -> 0.36 s (load 0.17 -> 0.14, sampler 48.7 -> 45.2 ms) | 1.12 -> 1.08 s |
+| ESMFold2, 128 | 0.87 -> 0.84 s | 3.17 -> 3.14 s |
+| Boltz-2, 64 tokens | 1.94 -> 1.80 s | |
+| Boltz-2, 128 | 3.21-3.28 -> 3.06-3.11 s | |
+| Boltz-2, 255 | 8.06-8.26 -> 7.89-8.01 s | |
+
+🔴 The graveyard now really holds up to its 128 MB (`LOCALFOLD_BURIED_MB`) before a wait where it held next to
+nothing, and the fit check's factors were measured with the wait on every allocation: the peaks above did not move,
+but a fold at the very edge of memory has not been re-measured.
+
+**ESMFold2 on the M5, where the rest of it stands (255 residues: trunk 2.19 s of 2.50).** The trunk's products are at
+the units' limit in place - the triangle gate 11.2 TFLOP/s, the SwiGLU 11.7, transition2 10.1 - the contractions 8.1,
+the dual gated add 8.5 while moving ~230 MB a call, and the centre norm at ~108 GB/s. Nothing there is a tile's.
+🔴 **TWO THINGS THAT LOOKED LIKE STARTUP FINDINGS AND WERE THE MEASUREMENT.** The first fold at a new length is
+0.3-0.5 s slower once (a tile a row count up to 128: new instances compiled where first used) - real, and once a
+length class a machine. But "the precompile list grew and startup went 0.17 -> 0.53 s" was two BINARIES run
+alternately: each launch after the other binary's recompiles (Metal's cache follows the last one), and either binary
+run twice loads in 0.14-0.17 s with 60 instances listed. Compiling the most recently used instances first and
+waiting only for a dispatch's own was built on that reading and measured WORSE - the chunks' source text changes
+with the order, so the cache misses whenever the order does (128 residues 0.96 s against 0.87) - and is not kept.
+Compare two builds in blocks of runs, never alternately, when the start is what is measured.
+
 ## Memory
 
 Every weight held once, in the precision it is used in: large tensors decoded straight to float16 at load (never
@@ -376,6 +448,13 @@ ports assume 48 KB or more); rf3's chirality gradient, double precision on CUDA,
 
 🔴 **THIS MACHINE THROTTLES, AND THE GPU IS SHARED WITH THE WINDOW SERVER.** The same GEMM read 0.22 and 0.42 ms in two
 runs minutes apart. Compare arms interleaved in one process (`metal/bench`), never two runs.
+
+🔴 **AN M5's GPU RAMPS: A SHORT BENCH AFTER IDLE READS HALF SPEED.** `./cf-bench 128 65025 128 1064128 hhh` ten times
+back to back (2026-11-14): 0.565, 0.590, 0.445, 0.376, 0.341, 0.324, 0.348, 0.332, 0.333, 0.345 ms - 3.8 TFLOP/s for
+the first two processes and 6.2-6.6 once the GPU has been busy a few seconds. It is the whole process that is slow or
+fast, so interleaved arms agree with each other and a number still cannot be compared with another run's. A fold does
+not pay it (AF2 at 255 residues after 30 s idle and back to back: 696 / 688 / 689 / 689 ms a pass both ways). Run a
+bench several times and read the settled ones.
 
 🔴 **A FLOAT ATTENTION MASK IS ADDITIVE AND FINITE.** The flash kernel's sentinels are -1e30 past the keys and -1e9 for
 a masked one, so a row whose every key is masked is uniform rather than NaN - as the references are.

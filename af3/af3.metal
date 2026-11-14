@@ -1757,6 +1757,102 @@ kernel void af3_augment(constant AugmentArgs& a [[buffer(0)]], uint3 tg [[thread
     }
   }
 }
+// The weighted rigid alignment of boltz2's sampler (cpp/af3/src/rigid.cuh's, which the host ran in float64 between two
+// waits for the GPU): the centroids, the covariance h[i][j] = sum w t_i x_j of the centred atoms, and the proper rotation
+// that maximises sum w t.(R x) as the leading eigenvector of Horn's 4 x 4 quaternion matrix - Jacobi on that matrix
+// itself, so nothing is squared and float is enough (against the float64 Kabsch: 1e-5 of the coordinates' scale at
+// worst over 4000 random cases from 3 atoms up, noise from 0.01 to 2560 A). A reflection is never returned.
+static void af3_rotation_from_h(thread const float* h, thread float* r) {
+  float sc = 0.f;
+  for (int i = 0; i < 9; ++i) sc = max(sc, abs(h[i]));
+  sc = sc > 0.f ? 1.f / sc : 0.f;
+  const float Sxx = h[0] * sc, Sxy = h[3] * sc, Sxz = h[6] * sc, Syx = h[1] * sc, Syy = h[4] * sc, Syz = h[7] * sc,
+              Szx = h[2] * sc, Szy = h[5] * sc, Szz = h[8] * sc;       // (S_ab = sum x_a t_b = h[b][a])
+  float m[4][4] = {{Sxx + Syy + Szz, Syz - Szy, Szx - Sxz, Sxy - Syx},
+                   {Syz - Szy, Sxx - Syy - Szz, Sxy + Syx, Szx + Sxz},
+                   {Szx - Sxz, Sxy + Syx, -Sxx + Syy - Szz, Syz + Szy},
+                   {Sxy - Syx, Szx + Sxz, Syz + Szy, -Sxx - Syy + Szz}};
+  float v[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+  for (int sweep = 0; sweep < 12; ++sweep) {
+    for (int p = 0; p < 3; ++p) for (int q = p + 1; q < 4; ++q) {
+      const float apq = m[p][q];
+      if (abs(apq) < 1e-30f) continue;
+      const float theta = (m[q][q] - m[p][p]) / (2.f * apq);
+      const float t = (theta >= 0.f ? 1.f : -1.f) / (abs(theta) + sqrt(theta * theta + 1.f));
+      const float c = 1.f / sqrt(t * t + 1.f), s = t * c;
+      for (int k = 0; k < 4; ++k) { const float akp = m[k][p], akq = m[k][q]; m[k][p] = c * akp - s * akq; m[k][q] = s * akp + c * akq; }
+      for (int k = 0; k < 4; ++k) { const float apk = m[p][k], aqk = m[q][k]; m[p][k] = c * apk - s * aqk; m[q][k] = s * apk + c * aqk; }
+      for (int k = 0; k < 4; ++k) { const float vkp = v[k][p], vkq = v[k][q]; v[k][p] = c * vkp - s * vkq; v[k][q] = s * vkp + c * vkq; }
+    }
+  }
+  int best = 0;
+  for (int k = 1; k < 4; ++k) if (m[k][k] > m[best][best]) best = k;
+  float q0 = v[0][best], qx = v[1][best], qy = v[2][best], qz = v[3][best];
+  const float nq = 1.f / sqrt(q0 * q0 + qx * qx + qy * qy + qz * qz);
+  q0 *= nq; qx *= nq; qy *= nq; qz *= nq;
+  r[0] = q0 * q0 + qx * qx - qy * qy - qz * qz; r[1] = 2.f * (qx * qy - q0 * qz); r[2] = 2.f * (qx * qz + q0 * qy);
+  r[3] = 2.f * (qy * qx + q0 * qz); r[4] = q0 * q0 - qx * qx + qy * qy - qz * qz; r[5] = 2.f * (qy * qz - q0 * qx);
+  r[6] = 2.f * (qz * qx - q0 * qy); r[7] = 2.f * (qz * qy + q0 * qx); r[8] = q0 * q0 - qx * qx - qy * qy + qz * qz;
+}
+kernel void af3_rigid_align(constant RigidAlignArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
+                            uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
+                            uint lane [[thread_index_in_simdgroup]]) {
+  threadgroup float part[9][32];
+  threadgroup float cen[6];
+  threadgroup float rot[9];
+  const ulong k = tg.x;
+  device const float* x = a.noisy + k * a.atoms * 3;
+  device const float* t = a.target + k * a.atoms * 3;
+  device float* out = a.out + k * a.atoms * 3;
+  float s[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+  for (ulong i = tid; i < a.atoms; i += 1024) {
+    const float w = a.w[i];
+    s[0] += w * x[i * 3]; s[1] += w * x[i * 3 + 1]; s[2] += w * x[i * 3 + 2];
+    s[3] += w * t[i * 3]; s[4] += w * t[i * 3 + 1]; s[5] += w * t[i * 3 + 2];
+    s[6] += w;
+  }
+  for (int d = 0; d < 7; ++d) { float v = simd_sum(s[d]); if (lane == 0) part[d][sg] = v; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    float v[7];
+    for (int d = 0; d < 7; ++d) v[d] = simd_sum(part[d][lane]);
+    if (lane < 6) cen[lane] = v[lane] / max(v[6], 1e-8f);
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  const float cx0 = cen[0], cx1 = cen[1], cx2 = cen[2], ct0 = cen[3], ct1 = cen[4], ct2 = cen[5];
+  for (int d = 0; d < 9; ++d) s[d] = 0.f;
+  for (ulong i = tid; i < a.atoms; i += 1024) {
+    const float w = a.w[i];
+    if (w == 0.f) continue;
+    const float dx0 = x[i * 3] - cx0, dx1 = x[i * 3 + 1] - cx1, dx2 = x[i * 3 + 2] - cx2;
+    const float dt0 = w * (t[i * 3] - ct0), dt1 = w * (t[i * 3 + 1] - ct1), dt2 = w * (t[i * 3 + 2] - ct2);
+    s[0] += dt0 * dx0; s[1] += dt0 * dx1; s[2] += dt0 * dx2;
+    s[3] += dt1 * dx0; s[4] += dt1 * dx1; s[5] += dt1 * dx2;
+    s[6] += dt2 * dx0; s[7] += dt2 * dx1; s[8] += dt2 * dx2;
+  }
+  for (int d = 0; d < 9; ++d) { float v = simd_sum(s[d]); if (lane == 0) part[d][sg] = v; }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if (sg == 0) {
+    float h[9];
+    for (int d = 0; d < 9; ++d) h[d] = simd_sum(part[d][lane]);
+    if (lane == 0) {
+      float r[9];
+      af3_rotation_from_h(h, r);
+      for (int d = 0; d < 9; ++d) rot[d] = r[d];
+    }
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  float r[9];
+  for (int d = 0; d < 9; ++d) r[d] = rot[d];
+  for (ulong i = tid; i < a.atoms; i += 1024) {
+    const float d0 = x[i * 3] - cx0, d1 = x[i * 3 + 1] - cx1, d2 = x[i * 3 + 2] - cx2;
+    const float al0 = d0 * r[0] + d1 * r[1] + d2 * r[2] + ct0, al1 = d0 * r[3] + d1 * r[4] + d2 * r[5] + ct1,
+                al2 = d0 * r[6] + d1 * r[7] + d2 * r[8] + ct2;
+    out[i * 3] = al0 + a.coef * (al0 - t[i * 3]);
+    out[i * 3 + 1] = al1 + a.coef * (al1 - t[i * 3 + 1]);
+    out[i * 3 + 2] = al2 + a.coef * (al2 - t[i * 3 + 2]);
+  }
+}
 kernel void af3_euler(LF_ARGS(EulerArgs)) {
   ulong i = LF_INDEX;
   if (i < a.n) a.x[i] = a.noisy[i] + a.scale * (a.noisy[i] - a.den[i]);
