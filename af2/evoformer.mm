@@ -173,7 +173,8 @@ static void attend(const half* xn, int Bt, int n, int C, const std::string& A, i
   // residues, and an alignment's as much. A batch row attends over its own n positions only, so the blocks are the same
   // arithmetic; below ~500 residues (and most alignments) one block is everything
   const size_t perRow = (size_t)n * (n == 1 ? 2 : 4) * W * 2;
-  const int rb = qkvgBlockRows(perRow, Bt);
+  // (across: the q|k|v|g GEMM is batched over n, each batch padding its rows to a tile - core.mm's qkvgBlockRows)
+  const int rb = qkvgBlockRows(perRow, Bt, across);
   half* qkvg = scratch<half>("att.qkvg", (size_t)rb * perRow / 2);
   half* o = scratch<half>("att.o", rows * W);
   if (n == 1) {

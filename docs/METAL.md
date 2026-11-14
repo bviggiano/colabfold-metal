@@ -343,6 +343,29 @@ waiting only for a dispatch's own was built on that reading and measured WORSE -
 with the order, so the cache misses whenever the order does (128 residues 0.96 s against 0.87) - and is not kept.
 Compare two builds in blocks of runs, never alternately, when the start is what is measured.
 
+**AF2's pass (2026-11-14): 5CAJ, 261 residues, its 7,907-row alignment (512 clusters, 1024 extra), a pass.** M5 3.74
+s, M2 15.3 s, GPU-bound on both. The products are at the units' limit in place - M5: MSA transition1 11.6 TFLOP/s,
+the q|k|v|g 11.5, the outer product 11.7, transition2 10.1; M2 (2.9 ceiling): 2.54, 2.54, 2.49, 2.43 - and the
+attention is what is below it (M5 5.4-7.7, M2 1.65-1.78). Two changes, both the matrix units' path only:
+
+- **v3's 32 x 32 tile past 128 keys wherever there are ~1000 threadgroups.** The rule priced a ragged n as padded to
+  128 queries, which the kernel does not do, and refused the tile at most lengths. `cf-bench attn`, three tiles
+  interleaved: 9-25% at 129 to 2000 keys (the table in core.mm's attention()). In the fold, binaries alternated on a
+  cooled machine, five pairs: an AF2 pass **3765-3799 -> 3712-3730 ms**; a Boltz-2 trunk pass at 300 tokens 1437-1444
+  -> 1412-1428.
+- **The column attention's blocks 128 rows where its q|k|v|g is batched** (qkvgBlockRows): 3720-3732 -> 3686-3691 ms
+  a pass, five pairs. The M2 keeps its even split.
+
+🔴 **A PER-DISPATCH PROFILE'S GAIN IS NOT A PASS'S, AGAIN.** On the M2 the profile put 64-row blocks 230 ms ahead
+(q|k|v|g 1624 -> 1440 ms) and the unprofiled pass was level, 15.30 s both ways, the same bytes out. 🔴 **AND AN M5
+THROTTLES WITHIN MINUTES OF BACK-TO-BACK FOLDS**: the same pass read 3.74 s cool and 4.4 s after ten minutes of them,
+and a 1% change vanished into it. Alternate the two binaries on single passes with a pause between (6 s held 3.72 s
+steady), after letting the machine sit.
+
+Measured and left: a first fold at 261 residues spends nothing a tile fixes outside attention; the extra MSA's
+row attention (head width 8, `lf_attention` on both chips, 0.97 TFLOP/s on the M5) is 2% of a pass and has no
+matrix-unit kernel; the M2's 521 separate LayerNorm dispatches are 2.6%.
+
 ## Memory
 
 Every weight held once, in the precision it is used in: large tensors decoded straight to float16 at load (never

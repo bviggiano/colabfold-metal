@@ -1425,17 +1425,20 @@ void attention(const Attention& t) {
     if (on) {
       int TQB = 64, TKT = 32;
       if (two) { TQB = 16; TKT = (t.n % 64 == 0 || t.n % 64 > 32) && !(ver == 3 && t.D == 16) ? 64 : 32; }   // (v2's first number: queries a simdgroup)
-      // v3 at head width 32: 32 x 32 tiles (128 queries a threadgroup) where they pad no worse - their own cost is ~7%
-      // less a useful element - and leave enough threadgroups. Measured on an M5 (bench attn, interleaved), 16x64 ->
-      // 32x32 ms: n 255 x 4 heads x 255 rows 1.36 -> 1.27; 255 x 8 x 512 5.44 -> 5.02; 512 x 4 x 128 2.36 -> 2.30;
-      // 1020 x 4 x 64 4.61 -> 4.54; and the losers the rule refuses: 300 (pads 384 queries) 2.43 -> 2.67, 160 and 192
-      // 3%, 128 x 4 x 128 (512 threadgroups) 0.41 -> 0.46. LOCALFOLD_ATTN_TILE overrides
+      // v3 at head width 32: 32 x 32 tiles (128 queries a threadgroup) past 128 keys, where there are threadgroups
+      // enough to fill the GPU. Measured on an M5 (bench attn, the three tiles interleaved, 2026-11-14), 16x64 /
+      // 16x32 / 32x32 ms: n 129 x 4 heads x 129 rows 0.292 / 0.287 / 0.246; 160 x 4 x 160 0.809 / 0.753 / 0.735;
+      // 192 x 4 x 192 0.681 / 0.718 / 0.510; 261 x 4 x 261 1.748 / 1.740 / 1.520; 261 x 8 x 256 3.398 / 3.360 / 3.018;
+      // 300 x 4 x 300 2.226 / 2.268 / 2.086; 512 x 8 x 131 4.314 / 4.483 / 3.965; 1020 x 4 x 64 4.013 / 4.114 / 3.775;
+      // 2000 x 4 x 16 3.960 / 4.172 / 3.673. It loses to 128 keys (100 x 4 x 100 0.121 / 0.123 / 0.141) and is level
+      // or behind under ~800 threadgroups (261 x 4 x 1 0.029 / 0.029 / 0.034; 512 x 8 x 8 0.259 / 0.274 / 0.280;
+      // 261 x 4 x 64, 768 of them, 0.49-0.52 / 0.48-0.49 / 0.50-0.54). 🔴 The rule this replaces priced a ragged n as
+      // padded to 128 queries, which the kernel does not do (a simdgroup past n returns at once), and so refused the
+      // tile at most lengths: AF2's MSA row attention at 261 residues ran 16x32 and 9% slower. LOCALFOLD_ATTN_TILE
+      // overrides; LOCALFOLD_ATTN_WIDE=0 the control
       static const bool wide32 = !getenv("LOCALFOLD_ATTN_WIDE") || atoi(getenv("LOCALFOLD_ATTN_WIDE")) != 0;
-      if (wide32 && ver == 3 && t.D == 32 && !t.qBias) {
-        auto up = [](long x, long m) { return (x + m - 1) / m * m; };
-        const double w32 = 0.93 * up(t.n, 128) * up(t.n, 32), w16 = (double)up(t.n, 64) * up(t.n, TKT);
-        if (w32 < w16 && (long)up(t.n, 128) / 128 * (long)t.rows * t.heads >= 1500) { TQB = 32; TKT = 32; }
-      }
+      if (wide32 && ver == 3 && t.D == 32 && !t.qBias && t.n > 128 &&
+          (long)((t.n + 127) / 128) * (long)t.rows * t.heads >= 1000) { TQB = 32; TKT = 32; }
       if (const char* tt = getenv("LOCALFOLD_ATTN_TILE")) sscanf(tt, "%dx%d", &TQB, &TKT);
       // (v3 without a per-element branch where the caller padded its bias with -inf to a whole key tile and has no mask:
       // Attention::biasPadInf; LOCALFOLD_ATTN_NT=0 the control)
@@ -1528,10 +1531,22 @@ static int triBlock(int C, int Lp) {
   const int blocks = env ? env : ((size_t)C * Lp * Lp * 2 <= (32 << 20) ? 1 : 4);
   return (C + blocks - 1) / blocks;
 }
-int qkvgBlockRows(size_t perRow, int rows) {
+// (`batched`: on the matrix units, 128 rows a block where the budget holds them and the last block the remainder -
+// for a GEMM batched over the other axis, whose every batch pads its own rows to a tile. An alignment's column
+// attention at 261 residues and 512 rows took 131 and 130 rows a batch, 160 with a 32-row tile's padding. M5, a pass
+// of 5CAJ's alignment, even split against 128, five pairs: 3720-3732 ms -> 3686-3691; by the profile's q|k|v|g +
+// attention the even split 797 ms, 64 rows 1120, 96 860, 128 761, 192 850. 🔴 lf_gemm keeps the even split: on an M2
+// the profile preferred 64 rows by 230 ms (3653-3702 -> 3428-3454) and the unprofiled pass was level (15.30 s both
+// ways, the same bytes) - the per-dispatch profile's gain, not the pass's. LOCALFOLD_QKVG_ALIGN=0 the control, the
+// even split; =N that block on either path)
+int qkvgBlockRows(size_t perRow, int rows, bool batched) {
+  const int block = batched && tensorWanted() ? 128 : 1;
   static const size_t budget = (getenv("LOCALFOLD_QKVG_MB") ? (size_t)atol(getenv("LOCALFOLD_QKVG_MB")) : 256) << 20;
   if (!budget || !perRow || (size_t)rows * perRow <= budget) return std::max(rows, 1);
   const int most = (int)std::max<size_t>(1, budget / perRow), blocks = (rows + most - 1) / most;
+  static const int forced = getenv("LOCALFOLD_QKVG_ALIGN") ? atoi(getenv("LOCALFOLD_QKVG_ALIGN")) : -1;
+  if (forced > 1 && batched) return std::min(forced, most);
+  if (forced != 0 && block > 1 && most >= block) return block;
   return (rows + blocks - 1) / blocks;
 }
 size_t triBytes(int C, int Lp) {
