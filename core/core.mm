@@ -176,7 +176,10 @@ struct Device {
     auto it = allocs.find((uint64_t)p);
     if (it == allocs.end()) die("release of a pointer that is not an allocation's start");
     held -= it->second.size;
-    if (!idle()) { graveyard.push_back({committedSeq + (cb ? 1 : 0), it->second.buf}); buried += it->second.size; }   // (work issued may read it)
+    // (the buffer's own length, as bury() subtracts it: counted as the allocation's size - 64 KB less - the unsigned
+    // total wrapped at the first burial, and every alloc() after it waited for the GPU: 256 waits in a 64-residue
+    // ESMFold2 run, 39 without)
+    if (!idle()) { graveyard.push_back({committedSeq + (cb ? 1 : 0), it->second.buf}); buried += it->second.buf.length; }   // (work issued may read it)
     allocs.erase(it);
     residentDirty = true;
   }
