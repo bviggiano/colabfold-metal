@@ -22,3 +22,7 @@ model-*
 /.fetch.lock
 __pycache__/
 .ipynb_checkpoints/
+
+# the rfd4p featuriser's probes (build.sh)
+cpp/rfd4p/featurise/assign-probe
+cpp/rfd4p/featurise/superpose-probe

@@ -224,44 +224,6 @@ kernel void ef2_shim_norm_acc(constant ShimNormAccArgs& a [[buffer(0)]], uint3 t
     }
   }
 }
-// softmax over a score row, keys of another chain (sequence id) excluded; a simdgroup a (head, query) row
-kernel void ef2_softmax_seq(constant SoftmaxSeqArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
-                            uint3 ng [[threadgroups_per_grid]],
-                            uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-  uint row = (tg.y * ng.x + tg.x) * 8 + sg;
-  if (row >= a.total) return;
-  uint q = row - lf_udiv(row, a.rows) * a.rows;
-  device float* s = a.S + (ulong)row * a.rows;
-  int sq = a.seq[q];
-  if (a.rows <= 256) {
-    float r[8], m = -INFINITY;
-    _Pragma("clang loop unroll(full)")
-    for (uint k = 0; k < 8; ++k) {
-      uint j = k * 32 + lane;
-      if (j < a.rows) { float v = a.seq[j] == sq ? s[j] * a.scale : -INFINITY; r[k] = v; m = max(m, v); }
-    }
-    m = simd_max(m);
-    float sum = 0;
-    _Pragma("clang loop unroll(full)")
-    for (uint k = 0; k < 8; ++k) {
-      if (k * 32 + lane < a.rows) { float e = exp(r[k] - m); r[k] = e; sum += e; }
-    }
-    float inv = 1.f / simd_sum(sum);
-    _Pragma("clang loop unroll(full)")
-    for (uint k = 0; k < 8; ++k) {
-      uint j = k * 32 + lane;
-      if (j < a.rows) s[j] = r[k] * inv;
-    }
-    return;
-  }
-  float m = -INFINITY;
-  for (uint j = lane; j < a.rows; j += 32) { float v = a.seq[j] == sq ? s[j] * a.scale : -INFINITY; s[j] = v; m = max(m, v); }
-  m = simd_max(m);
-  float sum = 0;
-  for (uint j = lane; j < a.rows; j += 32) { float e = exp(s[j] - m); s[j] = e; sum += e; }
-  float inv = 1.f / simd_sum(sum);
-  for (uint j = lane; j < a.rows; j += 32) s[j] *= inv;
-}
 // fused ESM-C self-attention (D = 64, scale = 1/8, chain mask seq[q] == seq[k]): 4 simdgroups (32 queries) per threadgroup
 kernel void ef2_esmc_attend(constant EsmcAttendArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
                             uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
@@ -543,10 +505,6 @@ kernel void ef2_contacts(LF_ARGS(ContactsArgs)) {
   int cb = a.contactBins[ij];
   for (uint b = 0; b < a.bins; ++b) { float w = exp(l[b] - mx); total += w; if ((int)b < cb) near += w; }
   a.out[ij] = near / max(total, 1e-30f);
-}
-kernel void ef2_quantise(LF_ARGS(QuantiseArgs)) {
-  ulong t = LF_INDEX;
-  if (t < a.n) a.out[t] = (uchar)clamp((int)rint(a.x[t] / a.scale), 0, 255);
 }
 
 // ---------------------------------------------------------------- the atoms
@@ -989,10 +947,6 @@ kernel void ef2_join_pair_rel(LF_ARGS(JoinPairRelArgs)) {
   if (c < a.C) ((device float4*)a.out)[t] = *(device const float4*)(a.z + (ulong)p * a.C + c);
   else { uint i = lf_udiv(p, a.T); ((device float4*)a.out)[t] = relPosAt4(a.rel, i, p - i * a.T, c - a.C, a.C); }
 }
-kernel void ef2_silu_mul(LF_ARGS(SiluMulArgs)) {
-  ulong t = LF_INDEX;
-  if (t < a.n) a.a[t] = lf_silu(a.a[t]) * a.b[t];
-}
 kernel void ef2_fourier(LF_ARGS(FourierArgs)) {
   uint i = (uint)LF_INDEX, K = max(a.pad, 1u);
   if (i >= K * a.n) return;
@@ -1100,12 +1054,6 @@ kernel void ef2_ada_ln(constant AdaCombineArgs& a [[buffer(0)]], uint3 tg [[thre
   for (uint c = lane; c < a.C; c += 32)
     yr[c] = (half)(((xr[c] - mean) * inv) * lf_sigmoid(gr[c] + a.gb[c]) + shr[c]);
 }
-kernel void ef2_ada_combine(LF_ARGS(AdaCombineArgs)) {
-  uint t = (uint)LF_INDEX;
-  if (t >= a.T * a.C) return;
-  uint r = lf_udiv(t, a.C), c = t - r * a.C, gi = r * a.ld + c;
-  a.out[t] = (half)(a.an[t] * lf_sigmoid(a.g[gi] + a.gb[c]) + a.sh[gi]);
-}
 kernel void ef2_sigmoid_mul(LF_ARGS(SigmoidMulArgs)) {     // dst += x * sigmoid(g (+ gb)), or x *= sigmoid(g (+ gb))
   uint t = (uint)LF_INDEX;
   if (t >= a.T * a.C) return;
@@ -1173,30 +1121,6 @@ kernel void ef2_scale_copies(LF_ARGS(ScaleCopiesArgs)) {    // out[j] = x * scal
   float4 v = ((device const float4*)a.x)[r4] * ((device const float4*)a.scales)[j * C4 + c4];
   if (a.outH) ((device half4*)a.outH)[t] = half4(v);
   else ((device float4*)a.out)[t] = v;
-}
-// scores [H, T, T] + bias [H, T, T] (half), softmax per row; a threadgroup a row
-kernel void ef2_bias_softmax(constant BiasSoftmaxArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
-                             uint3 ng [[threadgroups_per_grid]], uint tid [[thread_index_in_threadgroup]],
-                             uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-  uint row = tg.y * ng.x + tg.x;
-  device float* s = a.S + (ulong)row * a.T;
-  device const half* b = a.bias + (ulong)row * a.T;
-  threadgroup float red[8];
-  float m = -INFINITY;
-  for (uint j = tid; j < a.T; j += 256) { float v = s[j] * a.scale + (float)b[j]; s[j] = v; m = max(m, v); }
-  m = simd_max(m);
-  if (lane == 0) red[sg] = m;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  m = red[0]; for (int k = 1; k < 8; ++k) m = max(m, red[k]);
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float sum = 0;
-  for (uint j = tid; j < a.T; j += 256) { float e = exp(s[j] - m); s[j] = e; sum += e; }
-  sum = simd_sum(sum);
-  if (lane == 0) red[sg] = sum;
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  float tot = 0; for (int k = 0; k < 8; ++k) tot += red[k];
-  float inv = 1.f / tot;
-  for (uint j = tid; j < a.T; j += 256) s[j] *= inv;
 }
 // [blocks, T * T, H] -> the attention's bias [blocks, H, T, stride] in log2 units (the stride padded to 64 with -inf)
 kernel void ef2_pair_to_heads(LF_ARGS(PairToHeadsArgs)) {
@@ -1399,12 +1323,6 @@ kernel void ef2_row_pool(constant RowPoolArgs& a [[buffer(0)]], uint3 tg [[threa
     for (uint j = 0; j < a.T; ++j) acc += (useTg ? sc_tg[j] : sc[j]) * a.z[((ulong)i * a.T + j) * a.C + c];
     a.pooled[(ulong)i * a.C + c] = acc;
   }
-}
-kernel void ef2_gather_atoms(LF_ARGS(GatherAtomsArgs)) {
-  uint t = (uint)LF_INDEX;
-  if (t >= a.A * a.C) return;
-  uint at = lf_udiv(t, a.C), c = t - at * a.C;
-  a.out[t] = a.tok[(uint)a.atomToToken[at] * a.C + c];
 }
 // per atom: logits over bins from its slot's table, then the expectation over [0, 1]
 kernel void ef2_plddt_atom(constant PlddtArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],

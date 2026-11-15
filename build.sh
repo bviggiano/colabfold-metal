@@ -9,7 +9,6 @@
 # kernels and the port's are embedded as one string, the GEMM's as another.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(dirname "$here")"
 ports=("$@"); [ ${#ports[@]} -gt 0 ] || ports=(ef2)
 opt="${LOCALFOLD_METAL_OPT:--O2}"
 flags=(-std=c++17 -fobjc-arc -Wall -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-result)

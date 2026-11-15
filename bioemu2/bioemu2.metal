@@ -1065,10 +1065,6 @@ kernel void be2_scale_masked(LF_ARGS(Be2ScaleMaskedArgs)) {
   (void)s;
   a.r[t] = a.mask[at] ? a.x[t] * a.s : 0.f;
 }
-kernel void be2_edm_out(LF_ARGS(Be2EdmOutArgs)) {
-  ulong t = LF_INDEX;
-  if (t < a.n) a.d[t] = a.skip * a.x[t] + a.cout * a.out[t];
-}
 kernel void be2_q_init(LF_ARGS(Be2QInitArgs)) {
   ulong t = LF_INDEX;
   const uint C4 = a.Ca >> 2;
