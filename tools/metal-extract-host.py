@@ -5,13 +5,13 @@
                                         [--alias=<qualified>] <symbol>...
 
 🔴 EXTRACTED, NOT COPIED, AND NOT MOVED EITHER. `cuda/rfd4p/src/metrics.h` is host-only C++ - the design metrics
-as shared/rfd4p/metrics.js computes them - and `metal/rfd4p` wants exactly that code rather than a second
+as shared/rfd4p/metrics.js computes them - and rfd4p/ here wants exactly that code rather than a second
 implementation of it. What stops a straight include is one line: metrics.h pulls in `generate.cuh` for
 `AtomRecord` and three helpers, and that file has CUDA kernels in it which clang cannot compile without nvcc.
 
 Three ways out, and this is the third. Copying the struct into the Metal port duplicates a declaration both
-ports must agree on, and a duplicate drifts. Moving it into its own header edits `cuda/`, which another agent is
-working in. Extracting it at BUILD TIME from the one source of truth drifts never: the generated header is
+ports must agree on, and a duplicate drifts. Moving it into its own header edits colabfold-cuda's CUDA port as
+well. Extracting it at BUILD TIME from the one source of truth drifts never: the generated header is
 rewritten on every build, and a symbol that moves or changes shape fails the build rather than going stale.
 
 A symbol is taken whole - from the line its definition starts on to the line its braces balance - with the

@@ -4,9 +4,8 @@ The native Metal ports, split out of LocalFold (2026-11-10) with their history. 
 is the full record (the layout, the gates' numbers, speed, memory, and the traps that each cost time); this file is
 how to work here.
 
-🔴 **Not built on a Mac since the split.** Its paths were rewritten for standalone use and its gates' cases were
-checked to resolve on a machine without Metal. **[`docs/HANDOFF-SPLIT.md`](docs/HANDOFF-SPLIT.md) is the first job
-on a Mac**: what changed, what each change could break, what to run, and a Log to report back in.
+Built and gated on an M2 since the split (2026-11-10/11, and again in the 2026-11-15 cleanup that matched
+colabfold-cuda's: no environment variables, every setting a flag).
 
 ## The rules of this repository
 

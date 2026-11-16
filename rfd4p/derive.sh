@@ -8,8 +8,8 @@
 # `AtomRecord`, the insertion mapping and the record builder, and that file carries three `__global__` kernels
 # which clang cannot compile without nvcc.
 #
-# Copying the host half into metal/rfd4p duplicates declarations that must not drift; moving it into its own
-# header edits cuda/, which another agent is working in. Deriving it HERE, on every build, drifts never: a
+# Copying the host half into rfd4p/ duplicates declarations that must not drift; moving it into its own
+# header edits colabfold-cuda's CUDA port as well. Deriving it HERE, on every build, drifts never: a
 # symbol that moves or changes shape fails this build rather than going quietly stale.
 set -euo pipefail
 build="$1"; repo="$2"

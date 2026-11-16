@@ -61,6 +61,9 @@ and AlphaFold 3's confidence files (pLDDT, PAE, PDE, pTM and ipTM, and the ranki
 folds every line (`<out.pdb> <input flags>`) in one process, and `./cf-af3 --serve=<dir>` keeps a model loaded for
 each `./cf-af3 --server=<dir> --job=...` to fold warm.
 
+`--search` sends the protein chains to the ColabFold MMseqs2 server (api.colabfold.com) for their alignments;
+`--msa-server=<url>` names another. No environment variable is read: every setting is a flag.
+
 ## Weights and their terms
 
 A model's weights download the first time it is used, into `~/.cache/localfold`, or into `--weights-dir=<dir>`.
@@ -71,7 +74,8 @@ They come from the bundles LocalFold publishes and from
 research:
 
 - **AlphaFold 3** is Google DeepMind's, for academic non-commercial use only. The first download asks you to accept
-  the [terms](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md).
+  the [terms](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md);
+  `--accept-model-terms=alphafold3` accepts them without the prompt.
 - **AlphaFold 2** is under DeepMind's
   [CC BY 4.0 parameters licence](https://github.com/google-deepmind/alphafold/blob/main/WEIGHTS_LICENSE).
 - **RFD4-Proteina**'s weights are [BSD 3-Clause](https://huggingface.co/nvidia/RFD4-Proteina/blob/main/LICENSE) (the Institute for Protein Design, University of
@@ -91,11 +95,7 @@ python3 bench/gate.py     # the GEMM's speed, this chip's own times
 ```
 
 A baseline is one chip's. A chip with none of its own is held to its generation's, else the M2's. `--write`
-records one.
-
-🔴 **This repository has not yet been built on a Mac since it was split out of LocalFold** (2026-11-10). Its paths
-were rewritten for standalone use, and its gates' cases were checked to resolve, on a machine without Metal. Build it
-and run the gates before relying on it ([`docs/HANDOFF-SPLIT.md`](docs/HANDOFF-SPLIT.md) is the list).
+records one, and `--tmp=<dir>` puts a gate's folds somewhere other than `/tmp`.
 
 ## How it fits with LocalFold and colabfold-cuda
 

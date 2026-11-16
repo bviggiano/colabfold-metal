@@ -1,15 +1,14 @@
-# LocalFold on Metal
+# colabfold-metal
 
 The Apple-native port: **AlphaFold 3's lineage (all nine models, chai-1 with its ESM2 3B and Mol-1 with its split trunk), AlphaFold 2 (monomer and multimer, models 1-5) and
 ESMFold2, written for Metal** - no CUDA translation, no patches. Each port reads the same featurised input as
-`cuda/<port>` (`cuda/featurise`, linked in) and the same published weights, and folds to the same structures; the
+colabfold-cuda's (`cpp/featurise`, shared with it byte for byte and linked in) and the same published weights, and folds to the same structures; the
 arithmetic is chosen for Apple's GPUs (8 x 8 simdgroup matrices, unified memory, no integer divider).
 
 ```
-bash metal/build.sh af3 af2 ef2                # -> cf-<port>; only the command-line tools needed
+bash build.sh af3 af2 ef2                      # -> cf-<port>; only the command-line tools needed
 ./cf-af3 --out=6mrr.pdb --model=boltz2 --sequence=GWSTELEKHREEL...
 ./cf-ef2 --out=6mrr.pdb --sequence=GWSTELEKHREEL...
-bash python/build_wheel_macos.sh               # the macosx_13_0_arm64 wheel: `pip install localfold` on a Mac
 ```
 
 The binaries take the CUDA binaries' flags (`--help`), fetch their weights into `~/.cache/localfold` (or
@@ -20,7 +19,7 @@ compiled at run time; the GEMM instances a run used are listed in `~/.cache/loca
 ## Layout
 
 ```
-metal/
+./
   build.sh       builds cf-<port> (and selftest, bench)
   core/          what every port is written against:
     core.h/.mm     the device, memory (shared buffers addressed by GPU address), dispatch, the GEMM and its fused
@@ -29,7 +28,7 @@ metal/
     common.metal   the core's kernels (attention, LayerNorm, the bundle decoder, conversions)
     gemm.metal     the GEMM on 8 x 8 simdgroup matrices, compiled per instance
     model.h/.cpp   weights and inputs by name: page bundles and af3-any-model blobs decoded on the device, through
-                   cuda/featurise's weight walks (af2_weights.h, af3_weights.h), delta bundles, featurised inputs
+                   cpp/featurise's weight walks (af2_weights.h, af3_weights.h), delta bundles, featurised inputs
     host.h/.cpp    the drivers' shared host pieces: --serve, frame superposition, whole-file writes
   rfd4p/         RFD4-Proteina, the design model (webgpu/rfd4p and cuda/rfd4p are the readings): the trunk, the
                  autoencoder's two halves, the flow sampler and the writer, reading the PAGE's published int8
@@ -46,7 +45,8 @@ metal/
                  fold, gate.py, gate-baseline.<chip>.json
   bioemu2/       BioEmu2: --job= on af3-any-model's int8 blob, read as the page's bundle through a weight walk
                  (weights.mm); held stage by stage to webgpu/bioemu2 on the int5 bundle (--bundle=, --oracle=,
-                 tools/dump-bioemu2-webgpu.mjs; docs/BIOEMU2.md). On the worker (`localfold serve`); steering by cuda/bioemu2's steer.h
+                 LocalFold's tools/dump-bioemu2-webgpu.mjs and docs/BIOEMU2.md). On LocalFold's worker (`localfold serve`); steering by
+                 colabfold-cuda's bioemu2/steer.h
                  (edm_gd, edm_fk) - edm_fkc refused: it needs the denoiser's backward
   selftest/      the GEMM, attention and LayerNorm against host references
   bench/         GEMM and attention arms, interleaved, each checked against the first
@@ -57,9 +57,9 @@ binary by `build.sh`; the GEMM's is `args.h + gemm.metal`, compiled per (types, 
 
 ## The website on this machine: `localfold serve`
 
-`localfold serve` (python/localfold/serve.py, in the wheel) serves the website's own page on 127.0.0.1 and sends
+LocalFold's `localfold serve` (python/localfold/serve.py there, in its wheel) serves the website's own page on 127.0.0.1 and sends
 every fold to these ports instead of the browser's WebGPU - python/localfold/server.py and worker.py, the same
-broker and worker Colab's runtime runs, driving metal/ here and cuda/ on NVIDIA. From a checkout:
+broker and worker Colab's runtime runs, driving these ports here and colabfold-cuda's on NVIDIA. From a LocalFold checkout:
 `python3 python/localfold/server.py --native --local --open`. The page says where it folds ("Local server · Apple M2 ·
 Metal"); its link is plain, with no token - it is this machine's own server on loopback.
 
@@ -71,7 +71,7 @@ number (protenix2 6MRR, 1.6 A). A warm fold on the page: AF2 6MRR 2.0 s click to
 ## Pocket and contact constraints: written, not yet built here
 
 A job's `constraints` (cuda/af3/README.md, Input) reach Metal as they reach CUDA: the featuriser is the shared
-cuda/featurise one, and `constraint_tables.h` adds each site's term from its table with `af3_add_table` after the
+cpp/featurise one, and `constraint_tables.h` adds each site's term from its table with `af3_add_table` after the
 kernels that build the pair - Boltz-2's z-init (trunk.mm) and confidence re-embed (confidence.mm), chai-1's z-init and
 diffusion structure pair (diffusion.mm). Written on a Linux box with no Mac, so it has not been compiled or run: build,
 then fold `tools/fixtures/constraints/contact.json` with `--model=boltz2` and with `--model=chai1` against the CUDA
@@ -82,20 +82,20 @@ built-in bridge ligand and two declared bonds, which the existing kernels alread
 
 ## Is it right? The gates
 
-The CUDA gates' cases, scored against crystals, with this Mac's baseline in `metal/<port>/gate-baseline.<chip>.json`
+The CUDA gates' cases, scored against crystals, with this Mac's baseline in `<port>/gate-baseline.<chip>.json`
 (0.05 A and 0.5 pLDDT) and the A100's printed beside each case:
 
 ```
-python3 metal/af3/gate.py [--write] [--only=<case or model>]   # 19: nine models, ligand + phosphoserine, DNA,
-python3 metal/af2/gate.py [--write]                             #   methylated DNA, kitchen sink, glycan, templates
-python3 metal/ef2/gate.py [--write]                             # AF2 5, ESMFold2 8
-python3 metal/bench/gate.py [--write]                           # lf_gemm's SPEED, this chip's own times (below)
+python3 af3/gate.py [--write] [--only=<case or model>]         # 19: nine models, ligand + phosphoserine, DNA,
+python3 af2/gate.py [--write]                                   #   methylated DNA, kitchen sink, glycan, templates
+python3 ef2/gate.py [--write]                                   # AF2 5, ESMFold2 8
+python3 bench/gate.py [--write]                                 # lf_gemm's SPEED, this chip's own times (below)
 ```
 
 A chip without its own answer baseline is held to its generation's (an M5 Pro to the M5's), else the M2's. The answer
 gates cannot see a kernel slow down - 5646656b made every `lf_gemm` 15x slower on the M2 and passed them all on the M5
-(docs/M2-TO-M5.md) - so `metal/bench/gate.py` times the bench's plain and extended-epilogue arms against
-`metal/bench/bench-baseline.<chip>-<cores>c.json` and fails at 1.3x. Speed is not shared between chips: a new chip
+(LocalFold's docs/M2-TO-M5.md) - so `bench/gate.py` times the bench's plain and extended-epilogue arms against
+`bench/bench-baseline.<chip>-<cores>c.json` and fails at 1.3x. Speed is not shared between chips: a new chip
 records its own. A change to `gemm.metal` wants it run on an M1/M2 (static registers) as well as on the chip that wrote
 it.
 
@@ -112,17 +112,17 @@ On an M2 (10-core GPU), 2026-10-09: every case passes. Against the CUDA-translat
 | chai-1 6MRR / + GOL and SEP@3 (ligand bonds) | 0.976 / 1.744 A (0.075) | 1.020 / 1.733 (0.077) |
 
 🔴 **THAT TABLE IS THE EULER SAMPLER'S.** Since 2026-10-17 every AF3-lineage fold samples as the page and cuda/af3
-do (opus-55-opt's d6a37b64, docs/AF3.md "The default sampler"): the exponential update `x' = r^S x + (1 - r^S) D` on
+do (LocalFold's opus-55-opt d6a37b64, its docs/AF3.md "The default sampler"): the exponential update `x' = r^S x + (1 - r^S) D` on
 noise levels even in log sigma, with churn - `SamplerOptions` in af3.h. `--update=euler --schedule=karras` is
 AlphaFold 3's own and reproduces the table; `--no-churn` drops the injection; `--flow` is refused by name. chai-1
-keeps its own schedule and step, now the exponential one at its scale of 2 (opus-55-opt's 8469ca1: its 200 steps' bonds
+keeps its own schedule and step, now the exponential one at its scale of 2 (LocalFold's opus-55-opt 8469ca1: its 200 steps' bonds
 at 25), and takes the flags; `--update=euler` is its sampler before. The baselines are re-recorded on it (AF3 6MRR 0.850 A at the gate's 200
-steps). metal/ef2 takes the same three flags; its default stays biohub's Euler.
+steps). ef2/ takes the same three flags; its default stays biohub's Euler.
 
 The AF3 trunk's pair after one pass agreed with the translated port's at relRMS 8.5e-4 (single 5.6e-4) on the first
 build. `LOCALFOLD_SAVE_SEAMS=<dir>` writes AF3's stage outputs as `.f32` files for exactly that kind of comparison.
 
-chai-1's ESM2 3B tower (`metal/af3/esm2.mm`) keeps its int8 matrices resident as their codes, read where they lie in
+chai-1's ESM2 3B tower (`af3/esm2.mm`) keeps its int8 matrices resident as their codes, read where they lie in
 the mapped blob and expanded to half a GEMM at a time: the whole chai-1 fold peaks at 1.4 GB.
 
 ### biohub's released ESMFold2-Fast, on ESM-C 6B (2026-10-17)
@@ -143,7 +143,7 @@ python3 tools/export_esmfold2_trunk.py --esmfold2 <abs>/ESMFold2-Fast --confiden
 ./cf-ef2 --out=out.pdb --model=ef2-fast --sequence=... --weights-dir=<dir>
 ```
 
-`--model=ef2-fast` (cuda/featurise/fetch.h) reads `<dir>/model-esmfold2-fast-f32` and `<dir>/model-esmc-6b-int8` by
+`--model=ef2-fast` (cpp/featurise/fetch.h) reads `<dir>/model-esmfold2-fast-f32` and `<dir>/model-esmc-6b-int8` by
 those names, whatever they hold: link the int5 folding bundle and the tower you want there. The exporter now reads the
 published sharded layout (q|k|v and gate|up concatenated by rows, as `esm`'s checkpoint_layout.py does) and derives the
 residual scale, sqrt(layers / 36): 1.4907 at 80 layers.
@@ -181,10 +181,10 @@ Full on ESM-C 6B (native only: shown when the server has them). Every variant fo
 upload (the worker runs the search through AlphaFold 3's featuriser). The released Fast reads an alignment only as two
 profile features, and on the 59-residue gate protein its 8,076 rows move pLDDT 83.18 -> 83.12; Full's encoder takes the
 same alignment 89.8 -> 91.4. The worker reads them where
-`fetch-weights` does - `LOCALFOLD_WEIGHTS_DIR`, else `~/.cache/localfold` on a Mac - by fetch.h's names, whatever they
+`fetch-weights` does - `--weights-dir=`, else `~/.cache/localfold` on a Mac - by fetch.h's names, whatever they
 hold: `model-esmfold2-fast-f32` (Fast's folding bundle), `model-esmfold2-f32` (ESMFold2's, its encoder float32) and one
 `model-esmc-6b-int8` (the 6B tower: each folding bundle carries its own adapter, `lm/*`, which `tower.mm` prefers over
-the tower's, so one tower serves both). `tools/check-native-worker.py` folds them where present: Fast 6MRR 1.606 A in
+the tower's, so one tower serves both). LocalFold's `tools/check-native-worker.py` folds them where present: Fast 6MRR 1.606 A in
 3.4 s, ESMFold2 6MRR 1.564 A, and 5CAJ with a searched alignment 1.963 A at pLDDT 97.3 (the CUDA port: 1.97 / 97.4),
 and through the page in 8-10 s.
 
@@ -196,7 +196,7 @@ cannot back. The span is anonymous memory with the file over its front (core.mm)
 residualScale 1.0 for every tower; ESM-C scales by sqrt(layers / 36), and biohub's own 300M runs 0.912871. Held against
 biohub's language-model pair (`tools/esmc/probe-esmfold2-lm-pair.py`, `esm` 3.4.1 in float32, 6MRR), the float32 300M
 tower reads 8.1e-3 with 1.0 and 2.2e-3 with 0.9129 on Metal (half GEMMs), and **7.97e-5** on WebGPU's float32 path.
-metal/ef2/main.mm and webgpu/esmc/tower.js derive it from the depth (1 at 600M, 1.4907 at 6B), so the published 300M
+ef2/main.mm and LocalFold's webgpu/esmc/tower.js derive it from the depth (1 at 600M, 1.4907 at 6B), so the published 300M
 bundle folds right unchanged; WebGPU folds the division into the device decode's group scales
 (planBlockUpload's `multiplier`), where a scale other than 1 used to send the tower to the host. The CUDA port still
 reads the manifest's 1.0 (cuda/ef2/src/ef2.cu:116).
@@ -226,7 +226,7 @@ On an M5 (8-core GPU, macOS 26.6), warm, the matrix units on (gemm_tensor.metal)
 (As of 523aaed3. The matrix units' column: the half GEMMs on matmul2d with their epilogues in registers, attention v3
 (the online softmax in cooperative tensors) from 48 keys, the triangle gate in registers, fast math in those
 epilogues, the bundle decoder's and the MSA kernels' indices in 32 bits, the diffusion's conditioning batched over
-noise levels; docs/M5-HANDOFF.md's last sections have each step's numbers and what lost.)
+noise levels; LocalFold's docs/M5-HANDOFF.md's last sections have each step's numbers and what lost.)
 
 Profile any fold with `LOCALFOLD_PROFILE=1` (every labelled dispatch its own command buffer: an upper bound, good for
 proportions) and AF3's denoiser by stage with `AF3_STAGES=1` (a sync between stages: real time).
@@ -254,7 +254,7 @@ What was tried and **lost**, so nobody repeats it blind:
 - **The flash attention reading K and V straight from the device** (`simdgroup_load` from device memory, no staging and
   no barrier, the last tile staged): both arms fell to about half - 0.72 / 0.67 against 1.33 TFLOP/s at 261 tokens - the
   second path cost the kernel its registers. It is register-bound, as its comment says.
-- **The diffusion transformer's gated residual and the next adaLN in one kernel** (cuda/ef2's fusion on `opus-55-opt`,
+- **The diffusion transformer's gated residual and the next adaLN in one kernel** (colabfold-cuda's ef2 fusion, from LocalFold's `opus-55-opt`,
   48 launches a step fewer): byte-identical and level - 2.49 / 2.47 / 2.47 against 2.49 / 2.43 / 2.46 s at 68 tokens,
   0.7% at 261. Launches from one serial encoder cost almost nothing here; on CUDA the gain was the launches.
 - **The gated residual and the next adaLN in one kernel, again (2026-10-11, the M5)**: byte-identical, the two kernels'
@@ -371,7 +371,7 @@ matrix-unit kernel; the M2's 521 separate LayerNorm dispatches are 2.6%.
 Every weight held once, in the precision it is used in: large tensors decoded straight to float16 at load (never
 through a float32 copy), the rest float32. A weight read only through a derived form - a triangle's interleaved
 projection and gate, an attention's q|k|v|g, a SwiGLU interleaving, the token transformer's folded conditioning - gets
-its own allocation at load, the derived form is built up front (`metal/af3/weights.mm`) and the source given back
+its own allocation at load, the derived form is built up front (`af3/weights.mm`) and the source given back
 (`Model::retire`). ESMFold2 gives its language model back once it has run (not under `--serve`) and interleaves its
 tower's weights in place. Scratch buffers are named and grown as asked; each stage gives its own back when it is done,
 and the pair track's stages, which run one after another, share theirs (one buffer is the grid attention's q|k|v|g or
@@ -387,7 +387,7 @@ float and rounded once on its store (saturating at 65504; the largest values see
 norm reads the stored half values. The updates' last GEMMs are bandwidth-bound on the residual, so it is speed - AF3
 -5 to -6% a trunk pass, AF2 -4.5 to -8%, ESMFold2 -2.5 to -3.6% - and, since 2026-10-15, memory too: the float copy is
 given back while a stack runs on the half one (below). bf16 was 3-15 A off on the low-confidence
-folds where half sat at the f32 noise floor; docs/M5-HANDOFF.md has the numbers.
+folds where half sat at the f32 noise floor; LocalFold's docs/M5-HANDOFF.md has the numbers.
 
 **The triangle's contraction is stored in half too, scaled by 2^-10** (`halfProductScale`, `LOCALFOLD_HALF_PROD=0` the
 control): the float product is a pair update's largest write and the centre LayerNorm's whole read, and the norm is
@@ -411,7 +411,7 @@ peaks and the scratch by name.
 | AF3, 1044 tokens, two passes: footprint | | 4.7 GB |
 
 **Scratch shared between modules, and the scribble that proves it** (`shareScratch`, core.h; cuda's version and its
-lessons are docs/CUDA-TO-METAL.md on `opus-55-opt`). A port names its scratch FAMILIES (name prefixes) and which are
+lessons are LocalFold's docs/CUDA-TO-METAL.md on `opus-55-opt`). A port names its scratch FAMILIES (name prefixes) and which are
 nested - live around another's turn; a buffer of 32 MB or more aliases a slot no buffer of its own family, or of a
 nested one, holds. AF3's MSA stack shares the pair track's slots; AF2's block modules (attentions, triangle
 multiplications, outer product, transitions) are families of their own, so its evoformer holds its largest module's
@@ -470,7 +470,7 @@ at any byte; four-byte loads read garbage and protenix2 folded NaN. The decoder 
 ports assume 48 KB or more); rf3's chirality gradient, double precision on CUDA, is float here with a larger step.
 
 🔴 **THIS MACHINE THROTTLES, AND THE GPU IS SHARED WITH THE WINDOW SERVER.** The same GEMM read 0.22 and 0.42 ms in two
-runs minutes apart. Compare arms interleaved in one process (`metal/bench`), never two runs.
+runs minutes apart. Compare arms interleaved in one process (`bench/`), never two runs.
 
 🔴 **AN M5's GPU RAMPS: A SHORT BENCH AFTER IDLE READS HALF SPEED.** `./cf-bench 128 65025 128 1064128 hhh` ten times
 back to back (2026-11-14): 0.565, 0.590, 0.445, 0.376, 0.341, 0.324, 0.348, 0.332, 0.333, 0.345 ms - 3.8 TFLOP/s for
@@ -499,7 +499,7 @@ uses more registers): no error, the output untouched.
    time on an Apple10 GPU): the half GEMMs with their epilogues in registers, the f32-X GEMMs that allow half staging,
    attention from 48 keys at heads 16-64 wide (v3, the online softmax in cooperative tensors). Left: heads 8 and 24
    wide (AF2's extra MSA, AF3's single attention) on lf_attention, and attention itself at 6-7 TFLOP/s against the
-   GEMMs' 10-12 - 37% of a 1020-token trunk. docs/M5-HANDOFF.md's last sections have the numbers and what lost.
+   GEMMs' 10-12 - 37% of a 1020-token trunk. LocalFold's docs/M5-HANDOFF.md's last sections have the numbers and what lost.
 5. The pair LayerNorm emitted by the previous GEMM's epilogue (Gemm::lnOut, the matrix units): done for the 128-wide
    pairs on 64 x 128 tiles and the 256-wide on 32 x 256 (05c066c5).
 
@@ -515,7 +515,7 @@ twelve files and all six metric sets agree.
 
 🔴 **AND THE ARITHMETIC IS cuda/rfd4p's, DERIVED AT BUILD TIME RATHER THAN
 PORTED.** `metrics.h` is already CUDA-free and `generate.cuh` is host code but
-for three kernels, so `metal/rfd4p/derive.sh` extracts the host surface of the
+for three kernels, so `rfd4p/derive.sh` extracts the host surface of the
 one and repoints the includes of the other on every build. A declaration that
 moves or changes shape fails the build instead of going stale, which a copy in
 this directory would not - and the copy this port HAD diverged in six separate
@@ -616,12 +616,12 @@ for Metal as `weights.mm`, `chirality.mm`, `decoder.mm`, `encoder.mm`,
 | half and float32 arithmetic | every arm runs both; `--f32` is the control |
 
 🔴 **AND THE TWO THINGS A READER WOULD ASK ABOUT THE OTHER PORTS' GATES.**
-metal/af3's RMSD column is empty for four cases - the DNA duplex, the methylated
+af3/'s RMSD column is empty for four cases - the DNA duplex, the methylated
 duplex, the kitchen sink and the glycan - and that is BY DESIGN, not an
 unexercised check: those cases are defined with `ref=None` (there is no crystal
 for a designed duplex or for AF3's kitchen sink) and the gate asserts them on
 pLDDT within `TOL_PLDDT` **and on ligand and nucleic BOND geometry within
-0.01 A**, which is the `ligand 0.043 nucleic 0.045` in those rows. metal/bioemu2
+0.01 A**, which is the `ligand 0.043 nucleic 0.045` in those rows. bioemu2/
 is held to **five** webgpu reference dumps now, not one, and they were chosen for
 what they cover rather than for size:
 
@@ -646,7 +646,7 @@ port, and is not done here.
 
 ### What the mapping proves, and what the arms do
 
-The table below says WHERE each piece of cuda/rfd4p lives in metal/rfd4p. It
+The table below says WHERE each piece of colabfold-cuda's rfd4p/ lives in rfd4p/ here. It
 does not, on its own, say the arithmetic agrees - the arms do that, and they
 compare **stage by stage rather than in aggregate**. One run of
 `--oracle= --encoder=` names and bounds: the conditioning `c`; the trunk's
@@ -662,14 +662,14 @@ would say so on the first layer.
 
 ### The symbol-level audit, resolved rather than asserted
 
-Matching cuda/rfd4p's entry-point NAMES against metal/rfd4p's text leaves 28
+Matching cuda/rfd4p's entry-point NAMES against rfd4p/'s text here leaves 28
 unmatched, and that is a measure of naming rather than of coverage - every one
 is a host helper or a small struct whose Metal counterpart is called something
 else. Resolved, one at a time:
 
-| cuda/rfd4p | metal/rfd4p |
+| colabfold-cuda rfd4p/ | rfd4p/ here |
 |---|---|
-| `loadInt8Bundle`, `readBlob` | `weights.mm` through metal/core's `loadBundle`, which reads the shards |
+| `loadInt8Bundle`, `readBlob` | `weights.mm` through core/'s `loadBundle`, which reads the shards |
 | `aew`, `dwn` | the autoencoder's weight-name helpers; `decoder.mm` and `encoder.mm` build the names where they use them |
 | `biasAdd`, `biasRelu` | core's `Gemm.bias` and `Gemm.relu` epilogues |
 | `linearPlanes`, `gatePlanes`, `fromPlanes`, `mulSigmoidAddPlaneGate` | the channel-major triangle: the operand swap in `trunk.mm`, and now core's `gemmTriGate` |
@@ -679,7 +679,7 @@ else. Resolved, one at a time:
 | `CondPack`, `buildCondPack`, `buildCondPackT` | `precomputeCond` in `ops.mm` |
 | `adaLn`, `adaLnPacked` | `adalnPre`, `rfd4p_adaln_rows`, `rfd4p_adaln_bcast` |
 | `hadamardWrite` | `rfd4p_pair_write_h` |
-| `pairBiasAttention` | the attention - metal/core's flash kernel since this round |
+| `pairBiasAttention` | the attention - core/'s flash kernel since this round |
 | `pairReprUpdate` | `pairUpdate` |
 | `swiGluTransition`, `swiGluTransitionT` | `transitionH` and `rfd4p_swiglu_h` |
 | `triangleT` | `triangle` |
