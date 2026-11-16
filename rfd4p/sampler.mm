@@ -402,9 +402,6 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
   float* eLl = uploadNew(emitLl, (size_t)n);
 
   for (int design = 0; design < std::max(designs, 1); ++design) {
-    // the GPU-busy spans are global and this design's report divides by this design's steps, so they are
-    // cleared per design - after a drain, or a buffer still in flight lands in the wrong design's total
-    if (getenv("LF_GPUBUSY")) { sync(); gpuBusyReset(); }
   // 🔴 DESIGN 0 REPLAYS THE EXPORT'S STREAM AND EVERY LATER ONE DRAWS ITS OWN. The replay is what lets a
   // trajectory be compared against the reference's; a campaign's point is different proteins, so design d is
   // seeded `seed + d` and draws in the exporter's own order.
@@ -583,7 +580,7 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
   float* s = sAct;
   Z z = zAct;
 
-  // LOCALFOLD_PROFILE=1: every labelled dispatch in its own command buffer, its GPU time summed by label - an
+  // --profile: every labelled dispatch in its own command buffer, its GPU time summed by label - an
   // upper bound, for proportions. One step is profiled rather than all sixty: they are the same work.
   const int profileStep = profiling() ? (int)(getenv("LOCALFOLD_RFD4P_PROFILE_STEP")
                                                   ? atoi(getenv("LOCALFOLD_RFD4P_PROFILE_STEP"))
@@ -894,10 +891,6 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
     }
     printf("generated %d residues, %d atoms over %d steps / %ld trunk passes (%d sequence positions read out) "
            "-> %s\n", emitted, atoms, steps, trunkPasses, filled, path.c_str());
-    if (getenv("LF_GPUBUSY")) {
-      gpuBusyReport("the whole generation", steps);
-      gpuBusyReport("the whole generation, a PASS", (int)trunkPasses, "pass");
-    }
     printf("  consecutive CA-CA: median %.2f A, min %.2f, max %.2f\n", d.caSpacing[0], d.caSpacing[1],
            d.caSpacing[2]);
     // 🔴 AND WHAT UPSTREAM'S EVALUATION WOULD SAY ABOUT IT: the design metrics under the job's own

@@ -223,6 +223,7 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--serve=", 8)) serveDir = a + 8;
     else if (!strncmp(a, "--wait-input", 12)) waitInput = true;
     else if (!strcmp(a, "--profile")) o.profile = true;
+    else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (!strcmp(a, "--detach-output")) DETACH = true;
     else if (!strcmp(a, "--atom-f32")) ATOM_BF16 = false;
     else if (!strncmp(a, "--inputs-window=", 16)) { int w = atoi(a + 16); INPUTS_HALF_WINDOW = w > 0 ? w / 2 : 1 << 30; }
@@ -231,7 +232,7 @@ int foldMain(int argc, char** argv) {
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
   if (foldBundle.empty() || esmcBundle.empty()) { fprintf(stderr, "--fold-bundle=<dir> and --esmc-bundle=<dir>\n"); return 1; }
-  if (o.profile && !profiling()) setenv("LOCALFOLD_PROFILE", "1", 1);
+  if (o.profile) setProfiling(true);
   double tStart = now();
   setSource("ef2", PORT_SOURCE);
   shareScratch({{"ftri.big", "tri"}, {"ftr.g", "tr"}, {"frec.", "rec"}}, {});
@@ -314,7 +315,7 @@ int foldMain(int argc, char** argv) {
   M.loadInput(o.dir);
   printf("loaded in %.2f s\n", now() - tStart);
   int rc = foldInput(o);
-  if (getenv("LOCALFOLD_METAL_STATS") || getenv("LOCALFOLD_PEAK")) printStats();
+  if (memoryReport()) printStats();
   if (DETACH && rc == 0) { printf("ef2: done\n"); fflush(stdout); fflush(stderr); fclose(stdout); }
   fflush(stdout);
   exit(rc);
@@ -322,7 +323,6 @@ int foldMain(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (getenv("LOCALFOLD_METAL_SPECS_NAME")) { printf("%s\n", specsName("ef2").c_str()); return 0; }
   if (argc < 2 || !strncmp(argv[1], "--", 2) || !strcmp(argv[1], "-h")) return lf::standalone::main("ef2", argc, argv, foldMain);
   return foldMain(argc, argv);
 }

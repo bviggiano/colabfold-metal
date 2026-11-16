@@ -104,7 +104,7 @@ static void templateEmbedding(Trunk& t) {
   // query's normalised input given back once it is projected, each pass's output normalised in place - 1.4 -> 0.84 GB
   // of the stage's own (docs/CUDA-TO-METAL.md, 2). (The query held in half saved 0.14 GB more and moved AF3's kitchen
   // sink 74.50 -> 75.24 pLDDT, past the gate's bar: float.)
-  const bool reclaim = pairs * Cq * 4 >= (64u << 20) || getenv("LOCALFOLD_PEAK") || getenv("LOCALFOLD_SCRIBBLE");
+  const bool reclaim = pairs * Cq * 4 >= (64u << 20) || memoryReport();
   float* query = scratch<float>("tmpl.query", pairs * Ct);
   {
     half* qn = scratch<half>("tmpl.qn", pairs * Cq);
@@ -576,7 +576,7 @@ static void seamHalf(const char* name, const half* h, size_t n) {
 // ---------------------------------------------------------------- one pass
 void runTrunk(Trunk& t) {
   size_t pairs = (size_t)t.n * t.n;
-  const bool reclaim = pairs * t.C * 4 >= (64u << 20) || getenv("LOCALFOLD_PEAK") || getenv("LOCALFOLD_SCRIBBLE");
+  const bool reclaim = pairs * t.C * 4 >= (64u << 20) || memoryReport();
   // the recycled state: the last pass's pair and single (zero before the first)
   if (t.pass > 0) copy(t.prevSingle, t.single, (size_t)t.n * t.Cs * 4);     // (the pair is recycled in place: embed())
   embed(t);
