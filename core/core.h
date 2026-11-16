@@ -246,7 +246,7 @@ half* triPlanes(void* big, int L, int C, int Lp);
 struct TriMid { half* cn; half* outH; };
 // an attention's q|k|v|g built a block of batch rows at a time: the rows a block (of `rows`, each perRow bytes) that
 // keeps it to 256 MB, the blocks balanced (LOCALFOLD_QKVG_MB: the budget, 0 - one block, the control)
-int qkvgBlockRows(size_t perRow, int rows);
+int qkvgBlockRows(size_t perRow, int rows, bool batched = false);
 TriMid triContract(void* big, int L, int C, bool outgoing, float alpha, const float* scale, const float* offset, half* spare,
                    const char* label);
 void toHalf(const float* x, half* y, size_t n);

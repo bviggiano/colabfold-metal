@@ -330,8 +330,10 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
     static const bool fused = !getenv("LOCALFOLD_RFD4P_TRI_FUSED") ||
                               atoi(getenv("LOCALFOLD_RFD4P_TRI_FUSED")) != 0;
     // ...and not for the bias, whose [4T] f32 order the epilogue takes but no checkpoint has, nor for `--f32`,
-    // whose whole point is that the arithmetic is float where this epilogue's operands are half.
-    if (fused && HALF && !anyBias) {
+    // whose whole point is that the arithmetic is float where this epilogue's operands are half - nor off the
+    // matrix units: the weight below is QUARTERED, which only that path reads (gemmTriGate dies on it elsewhere,
+    // which is what every design on an M2 did)
+    if (fused && HALF && !anyBias && triQuartersApply(T)) {
       // 🔴 AND ROW-BLOCKING THIS GEMM IS WORTH 10.8% STANDALONE AND **ZERO** HERE, which is the measurement
       // that closes the biggest item in a step rather than a change to it. Its rate on this M5 is not flat in
       // the row count: standalone on the shape itself (`metal/bench 1024 <rows> 384 0,1000000`) 4050 rows run

@@ -739,7 +739,14 @@ std::vector<float> sample(int steps, const std::vector<uint64_t>& seeds, const s
       } else {
         const float* d = denoise(dNoisy, tHat);
         if (onStep) onStep(d, step, steps);
-        // (boltz2: the noisy copy rigid-aligned onto the answer, each sample - rigid.cuh, directly on unified memory)
+        // boltz2: the noisy copy rigid-aligned onto the answer, each sample. On the GPU (af3_rigid_align, float), so a
+        // step never waits for the host: the wait and the restart idled the GPU ~0.5 ms a step, 7% of a 64-token
+        // fold's diffusion on an M5. LOCALFOLD_RIGID_HOST=1 the control: rigid.cuh in float64 on unified memory
+        static const bool hostAlign = getenv("LOCALFOLD_RIGID_HOST") && atoi(getenv("LOCALFOLD_RIGID_HOST")) != 0;
+        if (!hostAlign) {
+          run("af3_rigid_align", Grid{(uint32_t)ns, 1, 1}, 1024, RigidAlignArgs{dNoisy, d, dMask, dX, atoms, (float)coef, 0});
+          continue;
+        }
         sync();
         float* hNoisy = (float*)host(dNoisy);
         const float* hAns = (const float*)host(d);

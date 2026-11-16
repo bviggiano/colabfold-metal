@@ -562,7 +562,7 @@ double check(const char* label, const std::string& name, const float* ours, size
   if (!M.has(key)) { printf("  %-24s (not in the oracle)\n", label); return -1; }
   CHECKED += 1;
   if (M.len(key) != n) die("the oracle's %s has %zu values, this port's %zu", key.c_str(), M.len(key), n);
-  sync();
+  mt::sync();
   const double r = relRms((const float*)host(ours), M.hostF(key), n);
   // maxAbs beside it, because that is what `tools/gpu/check-decoder.js` holds the page's own decoder to (1e-4 on
   // the float32 arm) and a number nobody can compare with the other ports' is a number that says less.
@@ -812,11 +812,11 @@ int main(int argc, char** argv) {
     for (int i = 0; i < repeat; ++i) {
       fill(rs, 0, (size_t)n * D_.D * 4);
       fill(rz.h ? (void*)rz.h : (void*)rz.f, 0, nn * D_.P * (rz.h ? 2 : 4));
-      sync();
+      mt::sync();
       const double t0 = now();
       trunkForward(seqF, cond0, M.has("in/cond1") ? M.f("in/cond1") : cond0, pairF, pairCondF, D_.nRecycle,
                    rs, rz, rbb, rll, rlg, nullptr);
-      sync();
+      mt::sync();
       ms += (now() - t0) * 1e3;
     }
     printf("trunk: %.3f ms a pass (%d tokens, %d recycle%s, %d passes)\n", ms / repeat, n, D_.nRecycle,
