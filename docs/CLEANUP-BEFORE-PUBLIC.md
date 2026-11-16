@@ -36,6 +36,14 @@ python3 af3/gate.py; python3 af2/gate.py; python3 ef2/gate.py; python3 bioemu2/g
    under ESMFold2's FOLD; `cpp/af3/src/scores.cuh` lost an `AF3_ACC_OUT` dump. A Metal port must accept `--no-fp8`
    (no FP8 on Apple: a no-op) and metal/ef2 `--passes=N` (the trunk's passes, the checkpoint's recycles + 1 when
    absent), or refuse them by name - not ignore them.
+2c. **No environment variables at all (colabfold-cuda, 2026-11-16, later the same day).** cpp/ now takes
+   `--accept-model-terms=alphafold3` (fetch.h, was LOCALFOLD_ACCEPT_MODEL_TERMS), `--msa-server=<url>` (search.h, was
+   LOCALFOLD_MMSEQS_API) and `--ccd-dir=<dir>` (ccd.h, was LOCALFOLD_CCD_DIR), applied by standalone.h's
+   `applyProcessFlags` and refused by name on a port that does not read them; the multi-GPU rank handoff is
+   in-process (new `cpp/featurise/rank.h`, set by the forked rank, no setenv); the gates take `--tmp=<dir>` (was
+   GATE_TMP) and build.sh `--archs=`/`--rpath=`/`--cuda-home=`. Only HOME (the default cache) and
+   CUDA_VISIBLE_DEVICES remain. Metal's own getenv reads (item 3) and its gates' GATE_TMP should follow, and its
+   ports must accept or refuse these three flags when cpp/ is synced.
 3. **About 70 environment knobs read with `getenv` that no doc or script names** - the project's rule is no
    `LOCALFOLD_*` knobs or mutable globals. Each wants either its winning arm folded in or a parameter instead:
    `core/core.mm`'s GEMM/attention/norm arms (`LOCALFOLD_GEMM_{BK,FLOAT_ACC,TENSOR,TILE,VEC,WIDE,X_HALF}`,
