@@ -80,8 +80,7 @@ static void blockWeights(const std::string& pre, bool foldParallel) {
     int I = (int)(lenW(T + ".transition1") / (2 * (size_t)C));
     const half* sw = swigluPairs(T + ".transition1", C, I);
     retire({T + ".transition1"});
-    static const bool ft = !getenv("LOCALFOLD_FOLD_TRANSITION") || atoi(getenv("LOCALFOLD_FOLD_TRANSITION")) != 0;
-    if (foldParallel && ft) foldNorm("tr:" + T, sw, C, 2 * I, T + ".inputLayerNorm", nullptr, true);
+    if (foldParallel) foldNorm("tr:" + T, sw, C, 2 * I, T + ".inputLayerNorm", nullptr, true);
   }
   transitionWeight(pre + ".msaTransition");
   if (hasW(pre + ".singleAttention.qProjection")) {
@@ -106,8 +105,7 @@ static void atomBlocks(const std::string& E) {
 }
 
 void prepareWeights() {
-  const bool parallel = flag("trunk.dialect.parallelPairformer") &&
-                        (!getenv("LOCALFOLD_FOLD_NORM") || atoi(getenv("LOCALFOLD_FOLD_NORM")) != 0);
+  const bool parallel = flag("trunk.dialect.parallelPairformer");
   for (const char* stack : {"trunk.pairformerBlocks.", "trunk.pairMixerBlocks.", "trunk.msaBlocks.", "trunk.template.blocks.", "confidence.blocks.",
                             "refiner.blocks.", "ddeConfidence.blocks."}) {
     const bool foldStack = parallel && strcmp(stack, "trunk.template.blocks.") != 0;

@@ -303,9 +303,7 @@ static void embed(Trunk& t) {
                          || (flag("trunk.dialect.msaPairedQueryRowAligned") && t.S > 1)) && t.queryDrawn ? 1u : 0u});
     buildSingle();
   }
-  if (t.pass == 0) seam("z_init_generic", t.pair, pairs * C);
   templateEmbedding(t);
-  if (t.pass == 0) seam("z_after_template", t.pair, pairs * C);
   ++t.pass;
 }
 
@@ -341,9 +339,8 @@ static void outerProductMean(Trunk& t, const std::string& pre, const std::string
   if (computeMaskNorm) run1d("af3_mask_norm", pairs, MaskNormArgs{t.msaMask, norm, (uint)S, (uint)L});
   const half* Wout = Wh(pre + ".outputW");          // [O * O][C]
   const uint after = flag("trunk.dialect.opmBiasAfterNorm") ? 1u : 0u;
-  static const bool lnEmit = !getenv("LOCALFOLD_LN_EMIT") || atoi(getenv("LOCALFOLD_LN_EMIT")) != 0;
   const bool opmEmit = S <= 128 ? (C == 128 || C == 256) : canEmitPairLn(C);
-  half* lnOut = (opmEmit && !nextNorm.empty() && lnEmit && matrixUnits()) ? scratch<half>("mnorm.p1", pairs * C) : nullptr;
+  half* lnOut = (opmEmit && !nextNorm.empty() && matrixUnits()) ? scratch<half>("mnorm.p1", pairs * C) : nullptr;
   const float* lnScale = lnOut ? W(nextNorm + "Scale") : nullptr;
   const float* lnOffset = lnOut ? Wopt(nextNorm + "Offset") : nullptr;
   half* lnOut2 = (lnOut && !nextNorm2.empty()) ? scratch<half>("mnorm.p2", pairs * C) : nullptr;
@@ -446,7 +443,7 @@ static void msaAttention(Trunk& t, const std::string& pre, const std::string& pa
       emitPairLn(4, t.msa, parallelTransition + ".inputLayerNorm", txn);
     } else if (!preNormed) ln(t.msa, xn, rows, Cm, pre + ".actNormScale", pre + ".actNormOffset");
   }
-  if (!parallelTransition.empty()) transition(t.msa, rows, Cm, parallelTransition, nullptr, "", "", "msatr.");
+  if (!parallelTransition.empty()) transition(t.msa, rows, Cm, parallelTransition, "", "", "msatr.");
   half* pln = pairLn(t.pair, pairs, C, pre + ".pairNorm", nextPairNorm);
   float* flat = scratch<float>("msaatt.flat", pairs * heads);
   lin(pln, pre + ".pairLogits", flat, pairs, C, heads);
@@ -556,21 +553,12 @@ static void msaBlock(Trunk& t, int k, int msaBlocks) {
   const std::string nextMsa1 = updateFirst ? B + ".outerProductMean.layerNormInput"
                                            : ((k + 1 < msaBlocks) ? "trunk.msaBlocks." + num(k + 1) + ".outerProductMean.layerNormInput" : "");
   const std::string nextMsa2 = (k + 1 < msaBlocks) ? "trunk.msaBlocks." + num(k + 1) + ".msaAttention1.actNorm" : "";
-  transition(t.msa, (size_t)t.S * t.n, t.Cm, B + ".msaTransition", nullptr, nextMsa1, nextMsa2, "msatr.");
+  transition(t.msa, (size_t)t.S * t.n, t.Cm, B + ".msaTransition", nextMsa1, nextMsa2, "msatr.");
   if (updateFirst)
     outerProductMean(t, B + ".outerProductMean", B + ".triangleMultiplicationOutgoing.leftNormInput", "",
                      (k + 1 < msaBlocks) ? "trunk.msaBlocks." + num(k + 1) + ".msaAttention1.actNorm" : "", k == 0);
   pairUpdates(t.pair, t.masks, t.n, t.C, B,
               (k + 1 < msaBlocks && updateFirst) ? "trunk.msaBlocks." + num(k + 1) + ".msaAttention1.pairNorm" : "");
-}
-
-// a half tensor's seam (LOCALFOLD_SAVE_SEAMS): through a float copy, only when one is taken
-static void seamHalf(const char* name, const half* h, size_t n) {
-  if (!SEAM) return;
-  float* f = allocT<float>(n);
-  toFloat(h, f, n);
-  seam(name, f, n);
-  release(f);
 }
 
 // ---------------------------------------------------------------- one pass
@@ -590,8 +578,6 @@ void runTrunk(Trunk& t) {
   for (int k = 0; k < msaBlocks; ++k) msaBlock(t, k, msaBlocks);
   if (zIn) add(t.pair, zIn, pairs * t.C);
   int mixer = 0; while (M.has("trunk.pairMixerBlocks." + num(mixer) + ".singleChannels")) ++mixer;
-  // (Mol-1's trunk_in_single is after its PairMixer, where the reference taps it)
-  if (t.pass == 1) { seam("z_after_msa", t.pair, pairs * t.C); if (!mixer) seam("trunk_in_single", t.single, (size_t)t.n * t.Cs); }
   // (and the MSA stack's pair-track scratch and MSA tensor: the stack's half pair is made beside the f32 one before its blocks make theirs)
   if (reclaim) {
     if (t.msa) { release(t.msa); t.msa = nullptr; }
@@ -600,9 +586,8 @@ void runTrunk(Trunk& t) {
   int blocks = 0; while (M.has("trunk.pairformerBlocks." + num(blocks) + ".singleChannels")) ++blocks;
   // The stack over a half pair: its pair updates are bandwidth-bound GEMMs that read and write the pair, and half moves
   // half the bytes (128 x 65025 x 128 adding into the pair: 0.70 ms float, 0.47 half). Every residual is summed in
-  // float and rounded once, every norm reads the half values. LOCALFOLD_HALF_PAIR=0 the control.
+  // float and rounded once, every norm reads the half values. (A float pair where a width is not a multiple of 8.)
   // (Pair values seen: up to ~13000 - openbind0 - against half's 65504; the stores saturate rather than overflow.)
-  static const bool halfWanted = !getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0;
   // (the f32 pair given back while the stack runs on the half one, and made again once the pair track's scratch is:
   // the trunk's top stage, 1044 tokens 4.30 -> 3.74 GB)
   t.pairHalfExact = false;
@@ -611,7 +596,7 @@ void runTrunk(Trunk& t) {
       pairformerBlock(z, t.single, t.masks, t.n, C, t.Cs, S + num(k), nullptr, k + 1 < count ? S + num(k + 1) : "");
   };
   const int Cn = mixer ? metaI("trunk.trunkPairChannels") : 0;
-  if (mixer && halfWanted && t.C % 8 == 0 && Cn % 8 == 0) {
+  if (mixer && t.C % 8 == 0 && Cn % 8 == 0) {
     // Mol-1: eight PairMixer blocks at the pair's width, then the pairformer on a narrower pair between two bias-free
     // adapters (trunk_pair_in, trunk_pair_out) - the narrow pair a buffer of its own, the full pair rewritten from it
     half* zh = scratch<half>("trunk.zh", pairs * t.C);
@@ -621,25 +606,21 @@ void runTrunk(Trunk& t) {
     half* nz = scratch<half>("trunk.narrow", pairs * Cn);
     linH(zh, "trunk.trunkPairIn", nz, pairs, t.C, Cn);
     if (reclaim) releaseScratch({"trunk.zh", "pr.", "grid.", "tr.", "st.", "par.", "trunk.sn"});
-    if (t.pass == 1) { seamHalf("trunk_in_pair", nz, pairs * Cn); seam("trunk_in_single", t.single, (size_t)t.n * t.Cs); }
     stack(nz, Cn, "trunk.pairformerBlocks.", blocks);
-    if (t.pass == 1) seamHalf("trunk_out_pair", nz, pairs * Cn);
     if (reclaim) {
       releaseScratch({"pr.", "grid.", "tr.", "st.", "par.", "trunk.sn"});
       t.pair = allocT<float>(pairs * t.C);
     }
     lin(nz, "trunk.trunkPairOut", t.pair, pairs, Cn, t.C);
     if (reclaim) releaseScratch({"trunk.narrow"});
-  } else if (mixer) {      // (the control: LOCALFOLD_HALF_PAIR=0, every pair in float)
+  } else if (mixer) {      // (every pair in float)
     stack(t.pair, t.C, "trunk.pairMixerBlocks.", mixer);
     float* nz = scratch<float>("trunk.narrow", pairs * Cn);
     lin(t.pair, "trunk.trunkPairIn", nz, pairs, t.C, Cn);
-    if (t.pass == 1) { seam("trunk_in_pair", nz, pairs * Cn); seam("trunk_in_single", t.single, (size_t)t.n * t.Cs); }
     stack(nz, Cn, "trunk.pairformerBlocks.", blocks);
-    if (t.pass == 1) seam("trunk_out_pair", nz, pairs * Cn);
     lin(nz, "trunk.trunkPairOut", t.pair, pairs, Cn, t.C);
     if (reclaim) releaseScratch({"trunk.narrow"});
-  } else if (halfWanted && t.C % 8 == 0) {
+  } else if (t.C % 8 == 0) {
     half* zh = scratch<half>("trunk.zh", pairs * t.C);
     toHalf(t.pair, zh, pairs * t.C);
     if (reclaim) { release(t.pair); t.pair = nullptr; }

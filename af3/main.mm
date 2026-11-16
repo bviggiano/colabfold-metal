@@ -21,13 +21,6 @@ extern const char* PORT_SOURCE;
 
 namespace {
 double ms(double since) { return (now() - since) * 1e3; }
-void saveSeam(const char* name, const float* d, size_t n) {
-  const char* dir = getenv("LOCALFOLD_SAVE_SEAMS");
-  if (!dir) return;
-  std::vector<float> h = download(d, n);
-  FILE* f = fopen((std::string(dir) + "/" + name + ".f32").c_str(), "wb");
-  fwrite(h.data(), 4, h.size(), f); fclose(f);
-}
 uint64_t sampleSeed(uint64_t seed, int k) { return seed + ((uint64_t)k << 32); }
 
 // --frames=DIR: each sampler step's prediction - the denoised positions, the picture the page draws - written to
@@ -135,15 +128,11 @@ ConfidenceOut structuralConfidence(Structural& st, const float* coords, std::vec
 }
 
 // the fit check's factors (bytes at the peak per byte of the f32 pair and of the f32 MSA), measured on the M5 at 1044
-// tokens with four templates and with a 1024-row alignment: 4.97 and 3.2 where the stacks run half, 5.27 where they run
-// float (LOCALFOLD_HALF_PAIR=0) - each rounded up. (Below ~600 tokens the fold's fixed costs dominate and the estimate
-// reads up to 5% under; it is the long folds it decides.)
-static const double AF3_MSA_FACTOR = 3.2, AF3_PAIR_SLOW = 5.4;
+// tokens with four templates and with a 1024-row alignment: 4.97 and 3.2 where the stacks run half - each rounded up
+// (5.27 where they ran float, the control arm since removed). (Below ~600 tokens the fold's fixed costs dominate and the
+// estimate reads up to 5% under; it is the long folds it decides.)
+static const double AF3_MSA_FACTOR = 3.2, AF3_PAIR_FACTOR = 5.1;
 static const double OPENDDE_STRUCTURAL_FACTOR = 6;    // (OpenDDE: per byte of the structural f32 pair - foldInput)
-static double af3PairFactor() {
-  static const bool halfPair = !getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0;
-  return halfPair ? 5.1 : AF3_PAIR_SLOW;
-}
 int foldInput(const std::string& dir, Options o) {
   double t0 = now();
   M.loadInput(dir);
@@ -155,7 +144,7 @@ int foldInput(const std::string& dir, Options o) {
     double msa = (double)std::min({(int)M.meta("batch.sequences"), o.msaCap,
                                    M.has("batch.numMsa") ? (int)M.meta("batch.numMsa") : o.msaCap})
                  * n * metaI("trunk.embedder.msaChannels") * 4;
-    double peak = (double)allocated() + af3PairFactor() * pair + AF3_MSA_FACTOR * msa;
+    double peak = (double)allocated() + AF3_PAIR_FACTOR * pair + AF3_MSA_FACTOR * msa;
     // OpenDDE folds past its trunk on its structural tokens, and that is its peak - the refiner and then the confidence
     // head on the structural f32 pair, with the trunk's given back - so it is asked too, before the trunk runs (cuda/af3's
     // a71ca0eb). Measured on the M2 at 8 copies of 6MRR (544 residues, 1,040 structural tokens): the trunk's estimate
@@ -181,8 +170,6 @@ int foldInput(const std::string& dir, Options o) {
   // target_feat, then the trunk's passes
   double f0 = now();
   float* tf = buildTargetFeat();
-  int F = metaI("trunk.embedder.targetFeatWidth");
-  saveSeam("target_feat", tf, (size_t)n * F);
   Trunk t = makeTrunk(tf, o.msaCap);
   // 🔴 A TRUNK A SEED, WHERE THE TRUNK DEPENDS ON THE SEED (cuda/af3's seedGroups): AlphaFold 3 runs its whole model
   // once a seed, so each seed's trunk draws its own MSA rows every pass (msa_draw.h). Where nothing is drawn every
@@ -227,12 +214,7 @@ int foldInput(const std::string& dir, Options o) {
     if (pass == 0 && profiling()) profileStart();
     drawMsa(t);
     runTrunk(t);
-    if (pass == 0) {
-      // (Mol-1's trunk_out_pair is its narrow pair, saved inside the trunk: the full one after the adapter is "pair")
-      saveSeam(M.has("trunk.pairMixerBlocks.0.singleChannels") ? "pair" : "trunk_out_pair", t.pair, (size_t)n * n * t.C);
-      saveSeam("single", t.single, (size_t)n * t.Cs);
-      if (profiling()) profileReport("trunk pass", getenv("AF3_PROFILE_TOP") ? atoi(getenv("AF3_PROFILE_TOP")) : 30);
-    }
+    if (pass == 0 && profiling()) profileReport("trunk pass", 30);
     if (!o.frames.empty() && M.has("batch.contactClasses")) {
       std::vector<float> c = contactProbabilities(t);
       std::vector<unsigned char> c8(c.size());
@@ -255,7 +237,7 @@ int foldInput(const std::string& dir, Options o) {
       }
     }
   }
-  if (getenv("AF3_MEM")) {                    // the scratch the trunk held, largest first
+  if (memoryReport()) {                    // the scratch the trunk held, largest first
     auto v = scratchList();
     std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second > y.second; });
     printf("memory: trunk scratch %.0f MB, peak %.0f MB (live %.0f):", scratchHeld() / 1e6, peakAllocated() / 1e6, peakLive() / 1e6);
@@ -295,8 +277,8 @@ int foldInput(const std::string& dir, Options o) {
     if (!o.frames.empty() && c0 == 0 && gi == 0) frames.start(dir, o.frames, o.steps, structural ? M.hostI("structural.residueAtomGather") : nullptr);     // (the first batch's first sample)
     std::vector<float> xs = sample(o.steps, batch, mask, [&](const float* d, int step, int) { frames.offer(d, step); });
     if (structural) M.swapPrefix("batch.", "sbatch.");                 // (back to the residues, for the files)
-    if (profiling()) profileReport("diffusion", getenv("AF3_PROFILE_TOP") ? atoi(getenv("AF3_PROFILE_TOP")) : 30);
-    if (getenv("AF3_STAGES")) reportStages();
+    if (profiling()) profileReport("diffusion", 30);
+    reportStages();
     diffMs += ms(s0);
     if (c0 + cn == runs.size())                 // the sampler's, after its last batch: the confidence head's pair track
       releaseScratch({"diffusion.", "dc.", "dt.", "dn.", "dec.", "enc.", "ab.", "ada.", "apl.", "pt.", "sample."});   // needs the room
@@ -313,7 +295,7 @@ int foldInput(const std::string& dir, Options o) {
       const bool lastSample = c0 + k + 1 == runs.size();
       ConfidenceOut ck = structural ? structuralConfidence(st, dBeta, xk, t.n, dense, resAsym, lastSample)
                                     : confidenceHead(t, dBeta, lastSample);
-      if (profiling()) profileReport("confidence", getenv("AF3_PROFILE_TOP") ? atoi(getenv("AF3_PROFILE_TOP")) : 30);
+      if (profiling()) profileReport("confidence", 30);
       confMs += ms(s1);
       Scores ss = structureScores(xk);
       double score = rankingScore(ck.ptm, ck.iptm, ss);
@@ -354,7 +336,7 @@ int foldInput(const std::string& dir, Options o) {
   printf("fold: trunk %.1f ms (%d passes), diffusion %.1f ms (%d steps x %d), confidence %.1f ms, total %.1f ms\n", trunkMs,
          passesRun, diffMs, o.steps, runsAll, confMs, ms(t0));
   mt::sync();
-  if (getenv("AF3_MEM")) {
+  if (memoryReport()) {
     auto v = scratchList();
     std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second > y.second; });
     printf("memory: allocated %.0f MB now, peak %.0f MB (%.0f with released buffers in flight), scratch %.0f MB:", allocated() / 1e6,
@@ -402,7 +384,14 @@ int foldMain(int argc, char** argv) {
     else if (!strcmp(a, "--detach-output")) detach = true;
     else if (!strcmp(a, "--profile")) setProfiling(true);
     else if (!strcmp(a, "--mem")) setMemoryReport(true);
-    else if (!strcmp(a, "--fast") || !strcmp(a, "--fold")) {}
+    else if (!strcmp(a, "--fast") || !strcmp(a, "--fold")) {}     // (--fast: the only path this port has)
+    else if (!strcmp(a, "--exact")) {
+      fprintf(stderr, "Error: --exact: af3 on Metal has one precision path (half storage, float32 accumulation)\n");
+      return 1;
+    }
+    else if (!strcmp(a, "--no-fp8")) {}                    // (Apple GPUs have no FP8: nothing to turn off)
+    else if (!strcmp(a, "--stages")) timeStages(true);     // the denoiser's stages timed, a sync between them
+    else if (!strcmp(a, "--chai-second-order")) CHAI_SECOND_ORDER = true;     // chai-lab's two calls a step
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
   if (af3Defaults) { if (!setR) o.recycles = 10; if (!setS) o.samples = 5; }
@@ -425,7 +414,7 @@ int foldMain(int argc, char** argv) {
                 {"contact.", "disto"}, {"emb.", "emb"}},
                {{"tmpl", "pair"}, {"conf", "pair"}});
   printf("weights: %.0f ms\n", ms(t0));
-  if (getenv("AF3_MEM")) { mt::sync(); printf("memory: weights %.0f MB, allocated %.0f MB, live peak %.0f MB\n", M.weightBytes() / 1e6, allocated() / 1e6, peakLive() / 1e6); }
+  if (memoryReport()) { mt::sync(); printf("memory: weights %.0f MB, allocated %.0f MB, live peak %.0f MB\n", M.weightBytes() / 1e6, allocated() / 1e6, peakLive() / 1e6); }
   if (waitInput) {      // the featuriser writes model.idx last (by a rename), or model.failed
     std::string idx = std::string(argv[1]) + "/model.idx", failed = std::string(argv[1]) + "/model.failed";
     while (access(idx.c_str(), R_OK) != 0) {
@@ -433,12 +422,12 @@ int foldMain(int argc, char** argv) {
       usleep(1000);
     }
   }
-  if (getenv("LOCALFOLD_SAVE_SEAMS")) SEAM = saveSeam;
   if (!serveDir.empty()) {
-    // the job's flags: --out, --samples, --steps, --update, --schedule, --no-churn, --sigma-max, --frames, --recycles, --seed, --seeds
-    const Options o0 = o; const SamplerOptions s0 = SAMPLER;
+    // the job's flags: --out, --samples, --steps, --update, --schedule, --no-churn, --sigma-max, --frames, --recycles, --seed,
+    // --seeds, --chai-second-order
+    const Options o0 = o; const SamplerOptions s0 = SAMPLER; const bool secondOrder0 = CHAI_SECOND_ORDER;
     serveJobs("af3", serveDir, [&](const std::string& input, const std::vector<std::string>& flags) {
-      Options j = o0; SAMPLER = s0; bool badFlag = false; j.out = "fold.pdb"; j.frames.clear();
+      Options j = o0; SAMPLER = s0; CHAI_SECOND_ORDER = secondOrder0; bool badFlag = false; j.out = "fold.pdb"; j.frames.clear();
       for (auto& f : flags) {
         const char* a = f.c_str();
         if (!strncmp(a, "--out=", 6)) j.out = a + 6;
@@ -452,6 +441,7 @@ int foldMain(int argc, char** argv) {
         else if (!strncmp(a, "--recycle-tolerance=", 20)) j.recycleTolerance = atof(a + 20);
         else if (!strncmp(a, "--seed=", 7)) { j.seed = strtoull(a + 7, nullptr, 10); j.seedGiven = true; }
         else if (!strncmp(a, "--seeds=", 8)) j.seedsArg = a + 8;
+        else if (!strcmp(a, "--chai-second-order")) CHAI_SECOND_ORDER = true;
       }
       if (badFlag) return 1;               // (the job fails; the server stays up)
       return foldInput(input, j);

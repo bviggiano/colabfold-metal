@@ -10,8 +10,6 @@ struct ConcatPartArgs { CP(half) src; DP(half) dst; uint C, width, total, off, t
 struct Interleave8Args { CP(half) a; CP(half) b; DP(half) out; uint rows, I, lda, pad; };
 // a LayerNorm's affine folded into the weight that consumes it: out[k][o] = scale[k] w[k][o]; bias[o] = extra[o] +
 // sum_k offset[k] w[k][o] (offset, extra optional)
-// y[r][c] = x[r][c] scale[c] + offset[c] (half; offset optional): a LayerNorm's affine on its normalised rows
-struct AffineHArgs { CP(half) x; DP(half) y; CP(float) scale; CP(float) offset; u64 n; uint C, pad; };
 struct FoldRowsArgs { CP(half) w; CP(float) scale; DP(half) out; uint in, out_, pad0, pad1; };
 struct FoldBiasArgs { CP(half) w; CP(float) offset; CP(float) extra; DP(float) bias; uint in, out_, pad0, pad1; };
 // the triangle's projection and gate (a and b interleaved by channel) as gemmTriGate's weight: (pa ga pb gb) in 8s or 32s (quarters)
@@ -45,7 +43,6 @@ struct OnehotArgs { CP(int) idx; DP(float) out; uint n, classes; };
 struct AddRowColArgs { DP(float) act; CP(float) query; CP(float) row; CP(float) col; CP(float) bias; uint n, C; };
 struct TmplGeomArgs { DP(float) act; CP(int) bin; CP(float) pb; CP(float) uv; CP(float) bb; CP(float) W0; CP(float) W1; CP(float) W4;
                       CP(float) W5; CP(float) W6; CP(float) W7; u64 pairs; uint C, pad; };
-struct ScatterRowsArgs { CP(int) idx; CP(float) val; DP(float) dense; u64 rows; uint K, width; };
 struct SparseProjArgs { DP(float) act; CP(float) query; CP(int) idx; CP(float) val; CP(half) W; CP(float) bias; u64 pairs; uint K, width, C, pad; };
 
 // ---------------------------------------------------------------- attention biases
@@ -90,8 +87,6 @@ struct AdaLnArgs { DP(float) x; CP(float) scale; CP(float) shift; DP(half) out; 
                    CP(float) resY; CP(half) resYh; CP(float) resGate; CP(float) fScale; CP(float) fShift; DP(half) fOut; CP(float) rowMask;
                    u64 rows; uint C, period, ld, raw; float eps; uint chained, resLd; float resScale; };
 struct SigmoidAtomArgs { DP(float) qs; DP(float) ks; DP(float) fs; DP(float) zg; DP(float) tg; u64 n; uint raw, pad; };
-// rows of 16-byte chunks gathered: out[r] = mask[g] ? in[idx[g] + k srcRows] : 0, r = k count + g
-struct GatherRowsArgs { CP(uchar) in; CP(int) idx; CP(float) mask; DP(uchar) out; u64 rows, count, srcRows; uint chunks, pad; };
 // one subset's attention: 32 queries against 128 keys, q (+ bias) and the gate in qg [rows][2W], k and v in kv (or kvAtom via q2kIdx/q2kMask)
 struct AtomAttnArgs { CP(half) qg; CP(float) qBias; CP(half) kv; CP(int) q2kIdx; CP(float) q2kMask; CP(float) qMask; CP(float) kMask; CP(float) logits; DP(half) out;
                       DP(float) act; CP(float) zg; uint queries, keys, heads, D, subsets, keyMasked; };
@@ -128,7 +123,6 @@ struct CondNormCastArgs { CP(float) cond; DP(half) cn; DP(half) ch; uint K, n, p
 struct FoldCondArgs { CP(float) scale; CP(half) w; DP(half) out; uint Cc, C, ld, off; };
 // act[r][c] += y[r][c] sigmoid(gate[(r % period) ld + c])
 struct GatedResStridedArgs { DP(float) act; CP(float) y; CP(float) gate; u64 rows; uint C, period, ld, pad; };
-struct AddBroadcastArgs { DP(float) x; CP(float) v; u64 n, total; };            // x[t] += v[t % n]
 // the decoder's start: act[q] = (the query's token's projection + skip[q]) qMask
 struct BroadcastSkipArgs { CP(float) proj; CP(int) idx; CP(float) gmask; CP(float) skip; CP(float) qMask; DP(float) act;
                            CP(float) qScale; CP(float) qShift; DP(half) xq; CP(float) kScale; CP(float) kShift; DP(half) xk;
@@ -137,12 +131,10 @@ struct BroadcastSkipArgs { CP(float) proj; CP(int) idx; CP(float) gmask; CP(floa
 // upd[row] = LN(act[row] qMask) W, W [C][3]
 struct MaskLnProject3Args { CP(float) act; CP(float) qMask; CP(float) scale; CP(float) offset; CP(float) Wp; DP(float) upd;
                             CP(float) resY; CP(float) resGate; u64 rows, q1; uint C, pad; };
-struct ScalePosArgs { CP(float) x; CP(float) mask; DP(float) y; u64 total, atoms; float in; uint pad; };
 struct DenoiseOutArgs { CP(float) x; CP(float) upd; CP(int) q2tIdx; CP(float) q2tMask; CP(float) mask; DP(float) o; DP(float) eulerX;
                         u64 total, atoms, q1; float skip, out, eulerScale; uint pad; };
 // the sampler
 struct InitNoiseArgs { DP(float) x; CP(u64) seeds; u64 n3, total; float scale; uint pad; };
-struct CentroidArgs { CP(float) x; CP(float) mask; DP(float) c; u64 atoms; };
 struct AugmentArgs { DP(float) x; DP(float) noisy; CP(float) mask; CP(float) c; CP(float) rot; CP(u64) seeds; u64 atoms, total; uint step;
                      float injected; };
 struct EulerArgs { DP(float) x; CP(float) noisy; CP(float) den; u64 n; float scale; uint pad; };
@@ -227,9 +219,7 @@ struct ChaiMsaEmbedArgs { CP(int) rows; CP(float) del; CP(float) msaMask; CP(int
 struct ChaiChainHitArgs { CP(int) rows; CP(float) msaMask; CP(int) asym; DP(int) hit; u64 count; uint n, chains; };
 // the grouped outer product: [S][n][G K] -> [G][S][n][K]; P_g [(i, k)][(j, l)] (bi rows i) -> [(i, j)][(g, k, l)]
 struct GroupMajorArgs { CP(float) x; CP(float) y; CP(float) mask; DP(float) out; DP(float) outY; uint S, n, G, K; };
-struct GroupedPermuteArgs { CP(float) P; DP(float) out; uint bi, n, G, K; };
 struct GroupedPermuteLnArgs { CP(float) P; DP(float) out; DP(half) outH; CP(float) scale; CP(float) offset; uint bi, n, G, K; float eps; uint pad; };
-struct ScaleHArgs { CP(half) x; DP(float) y; u64 n; float s; uint pad; };       // y = s x (chai's missing output projection)
 // chai-1's atom-pair term: [one_hot(#(|d|^2 > e^2), 12; 11 across reference spaces) | 1 / (1 + |d|^2) | valid] through a
 // biased linear, beside the row and column terms and the trunk pair
 struct ChaiAtomPairArgs { CP(float) row; CP(float) col; CP(float) qPos; CP(float) kPos; CP(float) qUid; CP(float) kUid; CP(float) Wf;

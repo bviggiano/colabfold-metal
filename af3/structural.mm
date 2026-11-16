@@ -47,8 +47,7 @@ Structural expandStructural(Trunk& t) {
     for (size_t ij = 0; ij < pairs; ++ij) order[at[hr[ij / n] * ROLES + hr[ij % n]]++] = (int)ij; }
   int* dOrder = uploadNew(order.data(), pairs);
   if (lenW(E + "pairBlockProj") != (size_t)ROLES * ROLES * C * C) die("pairBlockProj is not 49 x C x C");
-  static const bool halfWanted = !getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0;
-  const bool useHalf = halfWanted && C % 8 == 0;
+  const bool useHalf = C % 8 == 0;
   half* zh = useHalf ? scratch<half>("sx.zh", pairs * C) : nullptr;
   s.pair = useHalf ? nullptr : allocT<float>(pairs * C);
   half* gathered = scratch<half>("sx.gathered", pairs * C);
@@ -117,9 +116,7 @@ DdeConfidence ddeConfidence(Structural& st, const float* coords, int dense, int 
   copy(sn, st.single, (size_t)n * Cs * 4);
   run1d("af3_clamp", (size_t)n * Cs, ClampArgs{sn, (u64)n * Cs, 512.f, 0});
   ln(sn, sn, n, Cs, P + "inputStrunkLnScale", P + "inputStrunkLnOffset");
-  static const bool halfWanted = (!getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0) &&
-                                 (!getenv("LOCALFOLD_CONF_HALF_PAIR") || atoi(getenv("LOCALFOLD_CONF_HALF_PAIR")) != 0);
-  const bool useHalf = halfWanted && C % 8 == 0;
+  const bool useHalf = C % 8 == 0;
   float* pair = useHalf ? nullptr : scratch<float>("ddc.pair", pairs * C);
   half* zh = useHalf ? scratch<half>("ddc.zh", pairs * C) : nullptr;
   if (!useHalf) copy(pair, st.pair, pairs * C * 4);

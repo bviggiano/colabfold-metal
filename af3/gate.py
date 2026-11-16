@@ -5,6 +5,7 @@ barnase-barstar with their crystals as templates - folded by ./cf-af3 and scored
     python3 af3/gate.py                         # against af3/gate-baseline.<chip>.json (this chip's: gate_baseline.py)
     python3 af3/gate.py --write                 # re-record it
     python3 af3/gate.py --only=boltz2,af3-6mrr
+    python3 af3/gate.py --tmp=<dir>             # where the folds write their files (default: metal-af3-gate in the temp dir)
 
 Each case is held to this Mac's own baseline (0.05 A, 0.5 pLDDT, as the CUDA gate holds its) and REPORTED beside the
 A100's (cuda/af3/gate-baseline.json): a fold does not reproduce to the digit on another GPU, so the A100's numbers
@@ -37,7 +38,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 import gate_baseline  # noqa: E402
 BASELINE = gate_baseline.baseline(HERE, write="--write" in sys.argv)   # (this chip's: gate_baseline.py)
 A100 = cuda_gate.BASELINE
-TMP = os.environ.get("GATE_TMP", os.path.join(tempfile.gettempdir(), "metal-af3-gate"))
+TMP = cuda_gate.tmp_dir(os.path.join(tempfile.gettempdir(), "metal-af3-gate"))   # (--tmp=<dir>: af2/gate.py's helper)
 AF3_BUNDLE = os.path.join(REPO, "model-af3-int5")
 
 

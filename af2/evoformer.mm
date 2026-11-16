@@ -47,8 +47,7 @@ void linearB(const half* X, const std::string& w, int block, half* Y, size_t row
   gemm(g);
 }
 // the pair's next LayerNorm where the previous update's GEMM already wrote it (Gemm::lnOut, gemmGatedAddDual's): the
-// pair, the norm (its weight's name and block) and the buffer, taken by pairLn of the same; a miss drops it.
-// LOCALFOLD_LN_EMIT=0: none emitted
+// pair, the norm (its weight's name and block) and the buffer, taken by pairLn of the same; a miss drops it
 static struct { const void* x = nullptr; std::string norm; half* buf = nullptr; } emitted[4];
 static void clearEmitted() { for (auto& e : emitted) e.x = nullptr; }
 static std::string normKey(const std::string& w, int blk) { return w + "#" + std::to_string(blk); }
@@ -224,9 +223,8 @@ static half* pairBias(const T* pair, int L, int C, const std::string& normW, con
   // (rows padded with -inf to a whole 64-key tile: biasStride(L), and the attention's NT kernel - core.mm)
   const int S = biasStride(L);
   half* b = scratch<half>("bias.b", (size_t)H * L * S);
-  // (the pair bias projected and laid out per head in one kernel; LOCALFOLD_PAIR_BIAS=0 the control - a GEMM, then the layout)
-  static const bool fusedPairBias = !getenv("LOCALFOLD_PAIR_BIAS") || atoi(getenv("LOCALFOLD_PAIR_BIAS")) != 0;
-  if (fusedPairBias && C <= 128 && (C & 31) == 0 && (H == 4 || H == 8)) {
+  // (the pair bias projected and laid out per head in one kernel where its widths fit - a GEMM, then the layout, where not)
+  if (C <= 128 && (C & 31) == 0 && (H == 4 || H == 8)) {
     run("af2_pair_bias", Grid{(uint32_t)((L + 7) / 8), (uint32_t)((L + 7) / 8), 1}, 256,
         PairBiasArgs{pn, PH(projW, blk), pairMask, b, (uint)L, (uint)C, (uint)H, transposed ? 1u : 0u, (uint)S, 0});
     return b;
@@ -397,19 +395,17 @@ static void outerProductMean(Trunk& t, const std::string& S, int blk, const A* m
     }
     if (!ones) run1d("af2_scale_rows_h", rows * (O >> 2), ScaleRowsHArgs{lt, rt, msaMask, rows, (uint)O, 0});
   }
-  // the mask norm, once a stack a pass: every block of a stack reads the same mask (LOCALFOLD_OPM_NORM_ONCE=0: each block)
-  static const bool once = !getenv("LOCALFOLD_OPM_NORM_ONCE") || atoi(getenv("LOCALFOLD_OPM_NORM_ONCE")) != 0;
+  // the mask norm, once a stack a pass: every block of a stack reads the same mask
   const int slot = msaMask == t.extraMask;
   // (written once and read by every block after: never in a slot another module's buffers share - main.mm's families
   // leave "mnorm." out; at 2,900 residues it is past the 32 MB a shared buffer starts at)
   float* norm = scratch<float>(slot ? "mnorm.extra" : "mnorm.main", (size_t)L * L);
-  if (!once || t.normOf[slot] != msaMask) {
+  if (t.normOf[slot] != msaMask) {
     run1d("af2_mask_norm", (size_t)L * L, MaskNormArgs{msaMask, norm, (uint)rowsN, (uint)L});
     t.normOf[slot] = msaMask;
   }
   const half* Wout = PH(Op + "/output_w", blk);        // [O * O][128]
-  static const bool lnEmit = !getenv("LOCALFOLD_LN_EMIT") || atoi(getenv("LOCALFOLD_LN_EMIT")) != 0;
-  half* lnOut = (!nextNorm.empty() && lnEmit && matrixUnits()) ? lnTarget((size_t)L * L, 128, nullptr) : nullptr;
+  half* lnOut = (!nextNorm.empty() && matrixUnits()) ? lnTarget((size_t)L * L, 128, nullptr) : nullptr;
   const float* lnScale = lnOut ? P(nextNorm + "/scale", blk) : nullptr;
   const float* lnOffset = lnOut ? P(nextNorm + "/offset", blk) : nullptr;
   half* lnOut2 = (lnOut && !nextNorm2.empty() && L <= 512) ? scratch<half>("ln.p2", (size_t)L * L * 128) : nullptr;
@@ -560,8 +556,8 @@ void triangleAttention(float* pair, const float* pairMask, int L, int C, const s
   triangleAttentionT(pair, pairMask, L, C, S, blk, starting, pairOnes, nextNorm);
 }
 
-// one Evoformer iteration of a stack: S is "evoformer/evoformer_iteration/" or ".../extra_msa_stack/"; over the float
-// activations, or their half copies where main.mm made them (Trunk::h)
+// one Evoformer iteration of a stack: S is "evoformer/evoformer_iteration/" or ".../extra_msa_stack/"; over the half
+// copies of the activations main.mm made (Trunk::h)
 template <class T>
 static void evoformerBlockT(Trunk& t, bool extraStack, int blk, T* msa, T* pair,
                             const std::string& nextPairNorm, int nextPairBlk) {
@@ -593,8 +589,7 @@ static void evoformerBlockT(Trunk& t, bool extraStack, int blk, T* msa, T* pair,
   transitionT(pair, (size_t)t.L * t.L, 128, S + "pair_transition", blk, nextPairNorm, nextPairBlk);
 }
 void evoformerBlock(Trunk& t, bool extraStack, int blk, const std::string& nextPairNorm, int nextPairBlk) {
-  if (t.h.pair) evoformerBlockT(t, extraStack, blk, extraStack ? t.h.extra : t.h.msa, t.h.pair, nextPairNorm, nextPairBlk);
-  else evoformerBlockT(t, extraStack, blk, extraStack ? t.extra : t.msa, t.pair, nextPairNorm, nextPairBlk);
+  evoformerBlockT(t, extraStack, blk, extraStack ? t.h.extra : t.h.msa, t.h.pair, nextPairNorm, nextPairBlk);
 }
 void prepareWeights() {
   for (int ex = 0; ex < 2; ++ex) {

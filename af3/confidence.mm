@@ -64,12 +64,10 @@ ConfidenceOut confidenceHead(Trunk& t, const float* pseudoBeta, bool lastSample)
   size_t pairs = (size_t)n * n;
   bool caDgram = flag("trunk.dialect.confidenceCaDgram");
   size_t np = n <= 128 ? (size_t)((n + 15) & ~15) : (n <= 256 ? (size_t)((n + 31) & ~31) : (size_t)n);
-  // The blocks over a half pair, as the trunk's stack (trunk.mm runTrunk; LOCALFOLD_HALF_PAIR=0 the control): the f32
-  // pair given back while the pair track holds its scratch - the fold's top stage (1044 tokens 4.76 -> 4.48 GB).
-  // LOCALFOLD_CONF_HALF_PAIR=0: this head's control alone
-  static const bool halfWanted = (!getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0) &&
-                                 (!getenv("LOCALFOLD_CONF_HALF_PAIR") || atoi(getenv("LOCALFOLD_CONF_HALF_PAIR")) != 0);
-  const bool useHalf = halfWanted && C % 8 == 0;
+  // The blocks over a half pair, as the trunk's stack (trunk.mm runTrunk): the f32 pair given back while the pair track
+  // holds its scratch - the fold's top stage (1044 tokens 4.76 -> 4.48 GB). (A float pair where the width is not a
+  // multiple of 8.)
+  const bool useHalf = C % 8 == 0;
   const bool reembed = flag("trunk.dialect.reembedConfidencePair");
   const bool globalNorm = flag("trunk.dialect.confidenceGlobalNorm");
   const bool directHalfInit = useHalf && !reembed && !globalNorm;

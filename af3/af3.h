@@ -24,10 +24,6 @@ inline bool flag(const std::string& k) { return M.meta(k, 0) != 0; }
 inline int metaI(const std::string& k) { return (int)M.meta(k); }
 inline std::string num(long long k) { return std::to_string(k); }
 
-// a stage's output handed to a checker (main.mm: LOCALFOLD_SAVE_SEAMS=<dir> writes each as <name>.f32), or nothing
-extern void (*SEAM)(const char* name, const float* d, size_t n);
-inline void seam(const char* name, const float* d, size_t n) { if (SEAM) SEAM(name, d, n); }
-
 // ---------------------------------------------------------------- operations (ops.mm)
 // Y = alpha X W (+ beta Y) (+ bias) for a named weight [in][out], its size checked; operands multiplied in half
 void lin(const float* X, const std::string& w, float* Y, size_t rows, int in, int out, float beta = 0.f,
@@ -68,20 +64,19 @@ const float* qkvgBias(const std::string& pre, int Wd);
 // ---------------------------------------------------------------- the pair track (pairtrack.mm)
 // pairMask [n * n] (a real buffer; every update reads it), seqMask [n], `ones` every token real (no attention mask)
 struct Masks { const float* pair; const float* seq; bool ones; };
-// (into: where the residual goes, when not the input itself - chai-1's parallel block)
 void emitPairLn(int k, const void* x, const std::string& norm, half* buf);
 half* takePairLn(const void* x, const std::string& norm);
 bool canEmitPairLn(int C, size_t rows = 1024);
 half* pairLn(const float* pair, size_t P, int C, const std::string& norm, const std::string& nextNorm = "");
 half* pairLn(const half* pair, size_t P, int C, const std::string& norm, const std::string& nextNorm = "");
-void triangle(float* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide, float* into = nullptr,
+void triangle(float* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide,
               const std::string& nextNorm = "");
 const half* triGateWeight(const std::string& pre, int C);     // the projection and gate as gemmTriGate's one weight
-void gridAttention(float* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap, float* into = nullptr,
+void gridAttention(float* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap,
                    bool untransposed = false, const std::string& nextNorm = "");
 // next1, next2: the pair's next norms, emitted by the second GEMM (pairtrack.mm's pairLn takes them); `scratchPrefix`
 // names its working buffers' family (tr., the pair's; chai-1's MSA transition takes msatr., the msa's)
-void transition(float* x, size_t rows, int C, const std::string& pre, float* into = nullptr, const std::string& next1 = "",
+void transition(float* x, size_t rows, int C, const std::string& pre, const std::string& next1 = "",
                 const std::string& next2 = "", const char* scratchPrefix = "tr.");
 void pairUpdates(float* pair, const Masks& m, int n, int C, const std::string& pre, const std::string& next1 = "",
                  const std::string& next2 = "");
@@ -96,11 +91,11 @@ void pairformerBlock(float* pair, float* single, const Masks& m, int n, int C, i
                      const float* extraBias = nullptr, const std::string& nextB = "");
 // the same over a half pair (the trunk's pairformer stack where halfPair(): every residual summed in float and rounded
 // once on its store, every norm read from the half values)
-void triangle(half* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide, half* into = nullptr,
+void triangle(half* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide,
               const std::string& nextNorm = "");
-void gridAttention(half* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap, half* into = nullptr,
+void gridAttention(half* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap,
                    bool untransposed = false, const std::string& nextNorm = "");
-void transition(half* x, size_t rows, int C, const std::string& pre, half* into = nullptr, const std::string& next1 = "",
+void transition(half* x, size_t rows, int C, const std::string& pre, const std::string& next1 = "",
                 const std::string& next2 = "", const char* scratchPrefix = "tr.");
 void pairUpdates(half* pair, const Masks& m, int n, int C, const std::string& pre, const std::string& next1 = "",
                  const std::string& next2 = "");
@@ -230,7 +225,9 @@ void transformerWeights();     // the token transformer's folded conditioning we
 void prepareWeights();
 bool derivedSource(const std::string& name);     // a weight read only through a derived form: its own allocation at load
 bool halfWeight(const std::string& name, size_t elements);
-void reportStages();     // (AF3_STAGES=1: the denoiser's stages timed, a sync between them)
+void timeStages(bool on);     // --stages: the denoiser's stages timed, a sync between them
+void reportStages();          // (and printed, after each batch of samples; nothing without --stages)
+extern bool CHAI_SECOND_ORDER;     // --chai-second-order: chai-1's sampler as chai-lab writes it, two calls a step
 
 // ---------------------------------------------------------------- the confidence head (confidence.mm)
 // tmTerm: AF3's INTERFACE TM term (frames.h) - the chain-level scores' (output.mm); ptm and iptm off the global one

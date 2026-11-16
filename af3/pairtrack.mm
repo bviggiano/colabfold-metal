@@ -34,7 +34,7 @@ const half* triGateWeight(const std::string& pre, int C) {
 // output projection -> the gating linear's GEMM adding the gated product into the pair (gemmGatedAdd)
 // the pair's next LayerNorms where the previous update's GEMM already wrote them (its epilogue's lnOut, lnOut2): the
 // pair normalised, the norm's name and the buffer. pairLn of the same pair and norm takes its entry; a miss drops both
-// (whatever came between may have moved the pair). LOCALFOLD_LN_EMIT=0: none emitted, every norm its own pass
+// (whatever came between may have moved the pair)
 struct Emitted { const void* x = nullptr; std::string norm; half* buf = nullptr; };
 static Emitted emitted[6];
 static void emit(int k, const void* x, const std::string& norm, half* buf) { emitted[k] = {x, norm, buf}; }
@@ -84,7 +84,7 @@ template <class T> static void addLin(const half* X, const std::string& w, T* Y,
 template <class T> constexpr DT dtOf() { return std::is_same<T, half>::value ? F16 : F32; }
 // chai-1's parallel updates all read one input, so its affine-free LayerNorm is taken once a block (parallelPairUpdates)
 // and each update's own scale and offset are folded into the weights that read it (foldNorm): the input and, during the
-// first (in-place) update, the pair itself. LOCALFOLD_FOLD_NORM=0 is the control
+// first (in-place) update, the pair itself
 static struct { const void* src[2] = {nullptr, nullptr}; half* xhat = nullptr; } shared;
 static const half* sharedNorm(const void* x) {
   return shared.xhat && x && (x == shared.src[0] || x == shared.src[1]) ? shared.xhat : nullptr;
@@ -95,7 +95,7 @@ static half* lnTarget(size_t P, int C, const half* inUse) {
   return inUse == x1 ? scratch<half>("pr.x2", P * C) : x1;
 }
 template <class T>
-static void triangleT(T* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide, T* into,
+static void triangleT(T* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide,
                       const std::string& nextNorm) {
   size_t P = (size_t)n * n;
   int np = round8(n); size_t plane = (size_t)np * np;
@@ -116,27 +116,27 @@ static void triangleT(T* pair, const Masks& m, int n, int C, const std::string& 
                            halfProductScale() ? nullptr : scratch<half>("pr.h1", P * C),
                            outgoing ? "triangle out contraction" : "triangle in contraction");
   half* cn = mid.cn; half* outH = mid.outH;
-  half* lnOut = !nextNorm.empty() && !into && canEmitLn(C) && hasW(nextNorm + "Scale") ? lnTarget(P, C, xn) : nullptr;
-  if (gemmGatedAddDual(xn, xs ? gl.w : Wh(pre + ".gatingLinear"), cn, Wh(pre + ".outputProjection"), into ? into : pair, P, C, C,
+  half* lnOut = !nextNorm.empty() && canEmitLn(C) && hasW(nextNorm + "Scale") ? lnTarget(P, C, xn) : nullptr;
+  if (gemmGatedAddDual(xn, xs ? gl.w : Wh(pre + ".gatingLinear"), cn, Wh(pre + ".outputProjection"), pair, P, C, C,
                        xs ? gl.b : nullptr, nullptr, outH,
                        "triangle output and gated add", lnOut, lnOut ? W(nextNorm + "Scale") : nullptr,
                        lnOut ? Wopt(nextNorm + "Offset") : nullptr))
     emit(0, pair, nextNorm, lnOut);
 }
-void triangle(float* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide, float* into,
+void triangle(float* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide,
               const std::string& nextNorm) {
-  triangleT(pair, m, n, C, pre, outgoing, divide, into, nextNorm);
+  triangleT(pair, m, n, C, pre, outgoing, divide, nextNorm);
 }
-void triangle(half* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide, half* into,
+void triangle(half* pair, const Masks& m, int n, int C, const std::string& pre, bool outgoing, bool divide,
               const std::string& nextNorm) {
-  triangleT(pair, m, n, C, pre, outgoing, divide, into, nextNorm);
+  triangleT(pair, m, n, C, pre, outgoing, divide, nextNorm);
 }
 
 // ---------------------------------------------------------------- grid attention
 // rows of the pair (tr: its columns) attend along themselves, biased by LN(pair) projected per head - the column
 // direction's bias read transposed where the dialect swaps it (swapTransposedBias)
 template <class T>
-static void gridAttentionT(T* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap, T* into,
+static void gridAttentionT(T* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap,
                            bool untransposed, const std::string& nextNorm) {
   int heads = metaI(pre + ".heads"), D = metaI(pre + ".dimension"), Wd = heads * D;
   size_t P = (size_t)n * n;
@@ -149,10 +149,9 @@ static void gridAttentionT(T* pair, const Masks& m, int n, int C, const std::str
   }
   // (rows padded to a whole 64-key tile with -inf, so the attention's last key tile needs no per-element mask)
   int stride = (n + 63) / 64 * 64;
-  // (the pair bias projected and laid out per head in one kernel; LOCALFOLD_PAIR_BIAS=0 the control - a GEMM, then the layout)
-  static const bool fusedPairBias = !getenv("LOCALFOLD_PAIR_BIAS") || atoi(getenv("LOCALFOLD_PAIR_BIAS")) != 0;
+  // (the pair bias projected and laid out per head in one kernel where its widths fit - a GEMM, then the layout, where not)
   half* bias = nullptr;
-  if (fusedPairBias && (C == 64 || (C % 128 == 0 && C <= 512)) && (heads == 4 || heads == 8 || heads == 12 || heads == 16)) {
+  if ((C == 64 || (C % 128 == 0 && C <= 512)) && (heads == 4 || heads == 8 || heads == 12 || heads == 16)) {
     bias = scratch<half>("grid.bias", (size_t)heads * n * stride);
     run("af3_pair_bias", Grid{(uint32_t)((n + 7) / 8), (uint32_t)((n + 7) / 8), 1}, 256,
         PairBiasArgs{xn, xs ? fb.w : Wh(pre + ".pairBiasProjection"), xs ? fb.b : nullptr, nullptr, bias,
@@ -203,34 +202,28 @@ static void gridAttentionT(T* pair, const Masks& m, int n, int C, const std::str
       toHalf(sum, out, (size_t)Wd * C);
       release(sum);
     });
-    addLinW(o, w, into ? into : pair, P, Wd, C, Wopt(pre + ".outputProjectionBias"), "grid output");
-  } else if (!nextNorm.empty() && !into && canEmitLn(C) && hasW(nextNorm + "Scale") && lenW(pre + ".outputProjection") == (size_t)Wd * C) {
+    addLinW(o, w, pair, P, Wd, C, Wopt(pre + ".outputProjectionBias"), "grid output");
+  } else if (!nextNorm.empty() && canEmitLn(C) && hasW(nextNorm + "Scale") && lenW(pre + ".outputProjection") == (size_t)Wd * C) {
     half* lnOut = lnTarget(P, C, xn);
     Gemm g{}; g.X = o; g.tx = F16; g.W = Wh(pre + ".outputProjection"); g.tw = F16; g.Y = pair; g.ty = dtOf<T>(); g.rows = P; g.in = Wd; g.out = C;
     g.beta = 1.f; g.bias = Wopt(pre + ".outputProjectionBias"); g.label = "grid output, next norm";
     g.lnOut = lnOut; g.lnScale = W(nextNorm + "Scale"); g.lnOffset = Wopt(nextNorm + "Offset");
     if (gemm(g)) emit(0, pair, nextNorm, lnOut);
-  } else addLin(o, pre + ".outputProjection", into ? into : pair, P, Wd, C, Wopt(pre + ".outputProjectionBias"), "grid output");
+  } else addLin(o, pre + ".outputProjection", pair, P, Wd, C, Wopt(pre + ".outputProjectionBias"), "grid output");
 }
-void gridAttention(float* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap, float* into,
+void gridAttention(float* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap,
                    bool untransposed, const std::string& nextNorm) {
-  gridAttentionT(pair, m, n, C, pre, tr, swap, into, untransposed, nextNorm);
+  gridAttentionT(pair, m, n, C, pre, tr, swap, untransposed, nextNorm);
 }
-void gridAttention(half* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap, half* into,
+void gridAttention(half* pair, const Masks& m, int n, int C, const std::string& pre, bool tr, bool swap,
                    bool untransposed, const std::string& nextNorm) {
-  gridAttentionT(pair, m, n, C, pre, tr, swap, into, untransposed, nextNorm);
+  gridAttentionT(pair, m, n, C, pre, tr, swap, untransposed, nextNorm);
 }
 
 // ---------------------------------------------------------------- transition
-// chai's transitions on the shared norm: the affine folded into the weights (LOCALFOLD_FOLD_TRANSITION=0, the control: an
-// affine pass over the rows first)
-static bool foldTransition() {
-  static const bool on = !getenv("LOCALFOLD_FOLD_TRANSITION") || atoi(getenv("LOCALFOLD_FOLD_TRANSITION")) != 0;
-  return on;
-}
 // LN -> SwiGLU in the first GEMM's epilogue -> the second GEMM adding into x; in row chunks
 template <class T>
-static void transitionT(T* x, size_t rows, int C, const std::string& pre, T* into, const std::string& next1,
+static void transitionT(T* x, size_t rows, int C, const std::string& pre, const std::string& next1,
                         const std::string& next2, const char* scratchPrefix) {
   size_t w1 = lenW(pre + ".transition1");
   if (w1 % (2 * (size_t)C)) die("%s.transition1 has %zu elements, not %d x 2I", pre.c_str(), w1, C);
@@ -256,7 +249,7 @@ static void transitionT(T* x, size_t rows, int C, const std::string& pre, T* int
   const bool isMsa = !strcmp(scratchPrefix, "msatr.");
   const bool msaNext = !isSt && !isMsa && next1.find(".msaAttention1.pairNorm") != std::string::npos;
   const bool xh1 = next1 == "__xhat__";
-  const bool emitNext = !next1.empty() && !into && canEmitLn(C, rows) && (xh1 || hasW(next1 + "Scale")) && (next2.empty() || hasW(next2 + "Scale"));
+  const bool emitNext = !next1.empty() && canEmitLn(C, rows) && (xh1 || hasW(next1 + "Scale")) && (next2.empty() || hasW(next2 + "Scale"));
   half* ln1Buf = emitNext ? (isSt ? scratch<half>("st.nrm", std::max(rows, rp) * C)
                                   : isMsa ? scratch<half>("mnorm.m1", rows * C)
                                           : msaNext ? scratch<half>("mnorm.p1", rows * C)
@@ -271,15 +264,11 @@ static void transitionT(T* x, size_t rows, int C, const std::string& pre, T* int
     size_t rg = (padSt && r == rows) ? rp : r;
     half* in = inAll ? inAll + r0 * C : nullptr;
     const half* xs = in ? nullptr : sharedNorm(x);
-    if (xs && foldTransition()) {     // (chai's shared input norm: this norm's affine folded into the SwiGLU's weights)
+    if (xs) {     // (chai's shared input norm: this norm's affine folded into the SwiGLU's weights - against an affine pass
+                  // over the rows first, the control arm since removed)
       Folded f = foldNorm("tr:" + pre, wp, C, 2 * I, pre + ".inputLayerNorm", nullptr, true);
       gemmSwiglu(xs + r0 * C, f.w, g, r, C, I, f.b);
     } else {
-      if (xs) {      // (the control: the affine on its rows)
-        run1d("af3_affine_h", r * C, AffineHArgs{xs + r0 * C, xn, W(pre + ".inputLayerNormScale"), Wopt(pre + ".inputLayerNormOffset"),
-                                                (u64)(r * C), (uint)C, 0});
-        in = xn;
-      }
       if (!in) { ln(x + r0 * C, xn, r, C, pre + ".inputLayerNormScale", pre + ".inputLayerNormOffset"); in = xn; }
       gemmSwiglu(in, wp, g, rg, C, I);
     }
@@ -297,7 +286,7 @@ static void transitionT(T* x, size_t rows, int C, const std::string& pre, T* int
       emittedAll = false;       // (the GEMM took no emission - every chunk falls back alike)
       continue;
     }
-    addLin(g, pre + ".transition2", (into ? into : x) + r0 * C, rg, I, C, nullptr, "transition2");
+    addLin(g, pre + ".transition2", x + r0 * C, rg, I, C, nullptr, "transition2");
   }
   if (emittedAll) {
     int s0 = isSt ? 2 : isMsa ? 4 : 0;
@@ -305,13 +294,13 @@ static void transitionT(T* x, size_t rows, int C, const std::string& pre, T* int
     if (ln2Buf) emit(s0 + 1, x, next2, ln2Buf);
   }
 }
-void transition(float* x, size_t rows, int C, const std::string& pre, float* into, const std::string& next1,
+void transition(float* x, size_t rows, int C, const std::string& pre, const std::string& next1,
                 const std::string& next2, const char* scratchPrefix) {
-  transitionT(x, rows, C, pre, into, next1, next2, scratchPrefix);
+  transitionT(x, rows, C, pre, next1, next2, scratchPrefix);
 }
-void transition(half* x, size_t rows, int C, const std::string& pre, half* into, const std::string& next1,
+void transition(half* x, size_t rows, int C, const std::string& pre, const std::string& next1,
                 const std::string& next2, const char* scratchPrefix) {
-  transitionT(x, rows, C, pre, into, next1, next2, scratchPrefix);
+  transitionT(x, rows, C, pre, next1, next2, scratchPrefix);
 }
 
 // Mol-1's single transition in float (dialect singleTransitionF32): its single reaches 3e5 on 6MRR and the gated
@@ -337,16 +326,16 @@ template <class T>
 static void pairUpdatesT(T* pair, const Masks& m, int n, int C, const std::string& pre, const std::string& next1,
                          const std::string& next2) {
   bool swap = flag("trunk.dialect.swapTransposedBias"), divide = flag("trunk.dialect.triangleMulDivideByLength");
-  triangle(pair, m, n, C, pre + ".triangleMultiplicationOutgoing", true, divide, nullptr, pre + ".triangleMultiplicationIncoming.leftNormInput");
+  triangle(pair, m, n, C, pre + ".triangleMultiplicationOutgoing", true, divide, pre + ".triangleMultiplicationIncoming.leftNormInput");
   // (Mol-1's PairMixer blocks carry no triangle attention: the incoming triangle emits the transition's norm)
   const bool grid = M.has(pre + ".pairAttention1.heads");
-  triangle(pair, m, n, C, pre + ".triangleMultiplicationIncoming", false, divide, nullptr,
+  triangle(pair, m, n, C, pre + ".triangleMultiplicationIncoming", false, divide,
            grid ? pre + ".pairAttention1.actNorm" : pre + ".pairTransition.inputLayerNorm");
   if (grid) {
-    gridAttention(pair, m, n, C, pre + ".pairAttention1", false, swap, nullptr, false, pre + ".pairAttention2.actNorm");
-    gridAttention(pair, m, n, C, pre + ".pairAttention2", true, swap, nullptr, false, pre + ".pairTransition.inputLayerNorm");
+    gridAttention(pair, m, n, C, pre + ".pairAttention1", false, swap, false, pre + ".pairAttention2.actNorm");
+    gridAttention(pair, m, n, C, pre + ".pairAttention2", true, swap, false, pre + ".pairTransition.inputLayerNorm");
   }
-  transition(pair, (size_t)n * n, C, pre + ".pairTransition", nullptr, next1, next2);
+  transition(pair, (size_t)n * n, C, pre + ".pairTransition", next1, next2);
 }
 void pairUpdates(float* pair, const Masks& m, int n, int C, const std::string& pre, const std::string& next1,
                  const std::string& next2) {
@@ -357,40 +346,31 @@ void pairUpdates(half* pair, const Masks& m, int n, int C, const std::string& pr
   pairUpdatesT(pair, m, n, C, pre, next1, next2);
 }
 
-// chai-1's parallel updates: the stage's input kept (par.base); the first update runs on the pair itself (it IS the input
-// then), every later one reads the kept input and adds its residual into the pair; the ending-node attention's residual
-// untransposed
+// chai-1's parallel updates: every update reads the stage's input through its norm (shared.xhat) and adds its residual
+// into the pair; the ending-node attention's residual untransposed
 template <class T>
 static void parallelPairUpdatesT(T* pair, const Masks& m, int n, int C, const std::string& pre, const char* which,
                                  bool emitNextXhat) {
   bool swap = flag("trunk.dialect.swapTransposedBias"), divide = flag("trunk.dialect.triangleMulDivideByLength");
   size_t P = (size_t)n * n;
-  static const bool fold = !getenv("LOCALFOLD_FOLD_NORM") || atoi(getenv("LOCALFOLD_FOLD_NORM")) != 0;
   shared = {};
-  // (folded, every update reads the input only through its norm - so no kept copy: they all take the pair, whose
-  // xhat is the block's input whatever the updates before have added)
-  T* base = fold ? pair : scratch<T>("par.base", P * C);
-  if (fold) {
-    if (half* em = takeEmitted(pair, "__xhat__")) shared.xhat = em;
-    else {
-      shared.xhat = scratch<half>("par.xhat", P * C);
-      layerNorm(pair, shared.xhat, P, C, nullptr, nullptr);
-    }
-    shared.src[0] = pair;
-  } else copy(base, pair, P * C * sizeof(T));
-  bool first = true;
+  // every update reads the input only through its norm - so no kept copy: they all take the pair, whose xhat is the
+  // block's input whatever the updates before have added (against a kept copy each later update read, the control arm
+  // since removed)
+  if (half* em = takeEmitted(pair, "__xhat__")) shared.xhat = em;
+  else {
+    shared.xhat = scratch<half>("par.xhat", P * C);
+    layerNorm(pair, shared.xhat, P, C, nullptr, nullptr);
+  }
+  shared.src[0] = pair;
   for (const char* u = which; *u; ++u) {
-    bool inPlace = fold || (first && *u != 'c');
-    first = false;
-    T* in = inPlace ? pair : base;
-    T* into = inPlace ? nullptr : pair;
     const bool last = u[1] == '\0';
     switch (*u) {
-      case 'o': triangle(in, m, n, C, pre + ".triangleMultiplicationOutgoing", true, divide, into); break;
-      case 'i': triangle(in, m, n, C, pre + ".triangleMultiplicationIncoming", false, divide, into); break;
-      case 'r': gridAttention(in, m, n, C, pre + ".pairAttention1", false, swap, into); break;
-      case 'c': gridAttention(in, m, n, C, pre + ".pairAttention2", true, swap, into, true); break;
-      case 't': transition(in, P, C, pre + ".pairTransition", into, (fold && last && emitNextXhat) ? "__xhat__" : ""); break;
+      case 'o': triangle(pair, m, n, C, pre + ".triangleMultiplicationOutgoing", true, divide); break;
+      case 'i': triangle(pair, m, n, C, pre + ".triangleMultiplicationIncoming", false, divide); break;
+      case 'r': gridAttention(pair, m, n, C, pre + ".pairAttention1", false, swap); break;
+      case 'c': gridAttention(pair, m, n, C, pre + ".pairAttention2", true, swap, true); break;
+      case 't': transition(pair, P, C, pre + ".pairTransition", (last && emitNextXhat) ? "__xhat__" : ""); break;
     }
   }
 }
@@ -418,10 +398,9 @@ static void singleTrackT(float* single, const T* pair, const Masks& m, int n, in
   const half* xs = sharedNorm(pair);
   half* pln = xs ? (half*)xs : pairLn(pair, P, C, B + ".singlePairLogitsNorm", nextPairNorm);
   int stride = (n + 63) / 64 * 64;
-  // (the pair bias projected and laid out per head in one kernel; LOCALFOLD_PAIR_BIAS=0 the control - a GEMM, then the layout)
-  static const bool fusedPairBias = !getenv("LOCALFOLD_PAIR_BIAS") || atoi(getenv("LOCALFOLD_PAIR_BIAS")) != 0;
+  // (the pair bias projected and laid out per head in one kernel where its widths fit - a GEMM, then the layout, where not)
   half* bias = nullptr;
-  if (fusedPairBias && (C == 64 || (C % 128 == 0 && C <= 512)) && (heads == 4 || heads == 8 || heads == 12 || heads == 16)) {
+  if ((C == 64 || (C % 128 == 0 && C <= 512)) && (heads == 4 || heads == 8 || heads == 12 || heads == 16)) {
     Folded f;
     if (xs) f = foldNorm("sp:" + B, Wh(B + ".singlePairLogitsProjection"), C, heads, B + ".singlePairLogitsNorm", nullptr);
     bias = scratch<half>("st.bias", (size_t)heads * n * stride);
@@ -479,7 +458,7 @@ static void singleTrackT(float* single, const T* pair, const Masks& m, int n, in
   const std::string nextSn1 = nextB.empty() ? "" : nextB + ".singleAttention.layerNorm";
   const std::string nextSn2 = (parallel && !nextB.empty()) ? nextB + ".singleTransition.inputLayerNorm" : "";
   if (flag("trunk.dialect.singleTransitionF32")) transitionF32(single, n, Cs, B + ".singleTransition");
-  else transition(single, n, Cs, B + ".singleTransition", nullptr, nextSn1, nextSn2, "st.");
+  else transition(single, n, Cs, B + ".singleTransition", nextSn1, nextSn2, "st.");
 }
 void singleTrack(float* single, const float* pair, const Masks& m, int n, int C, int Cs, const std::string& B,
                  const float* extraBias) {
@@ -493,10 +472,9 @@ template <class T>
 static void pairformerBlockT(T* pair, float* single, const Masks& m, int n, int C, int Cs, const std::string& B, const float* extraBias,
                              const std::string& nextB) {
   if (flag("trunk.dialect.parallelPairformer")) {
-    // the single track reads the pair ENTERING the block, kept by the parallel updates
+    // the single track reads the pair ENTERING the block: its norm, shared.xhat, the block input's
     parallelPairUpdates(pair, m, n, C, B, "oirct", !nextB.empty());
-    // (folded, the pair's xhat is the block input's; otherwise the kept copy)
-    singleTrackT(single, shared.xhat ? pair : scratch<T>("par.base", (size_t)n * n * C), m, n, C, Cs, B, extraBias, "", nextB);
+    singleTrackT(single, pair, m, n, C, Cs, B, extraBias, "", nextB);
     shared = {};
     return;
   }

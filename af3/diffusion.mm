@@ -1,7 +1,6 @@
 // The diffusion head - its conditioning, the atom encoder, the conditioned token transformer, the atom decoder - and
 // AF3's EDM sampler around it (cuda/af3/src/diffusion.cuh and sampler.cuh are the reading). Everything that does not
 // depend on the noise level is prepared once a fold; a denoiser call runs every in-flight sample (NS) as one batch.
-#include "../cpp/af3/src/rigid.cuh"   // rigidAlign (plain C++), boltz2's realign
 #include "af3.h"
 #include "constraint_tables.h"
 #include <cmath>
@@ -253,10 +252,8 @@ static void prepareTransformer(int n) {
 // two conditioning GEMMs (73728 and 36864 columns at boltz2's 24 blocks) are bound by reading their 170 MB of weights,
 // so the next K levels' conditionings run as ONE pair of GEMMs, K pn rows - the weights read once for K steps. Only
 // where the rows are few (pn <= 128: past that the GEMMs are compute-bound) and K x the outputs fit 256 MB.
-// AF3_COND_AHEAD=0 the control.
 static void conditioningAhead(float level) {
-  static const bool on = !getenv("AF3_COND_AHEAD") || atoi(getenv("AF3_COND_AHEAD")) != 0;
-  if (!on || D.plan.empty() || std::find(D.held.begin(), D.held.end(), level) != D.held.end()) return;
+  if (D.plan.empty() || std::find(D.held.begin(), D.held.end(), level) != D.held.end()) return;
   auto it = std::find(D.plan.begin() + std::min(D.planAt, D.plan.size()), D.plan.end(), level);
   if (it == D.plan.end()) return;
   D.planAt = (size_t)(it - D.plan.begin());
@@ -488,7 +485,7 @@ void prepareDiffusion(const float* trunkSingle, const float* trunkPair, const fl
   releaseScratch({"dc.pair"});
 }
 // D(x; sigma): positions [NS][tokens dense][3] in, the denoised positions out
-static bool STAGES = getenv("AF3_STAGES") != nullptr;
+static bool STAGES = false;     // --stages (timeStages)
 static std::map<std::string, double> STAGE_MS;
 static double stageAt = 0;
 static void stage(const char* name) {
@@ -498,6 +495,7 @@ static void stage(const char* name) {
   if (name) STAGE_MS[name] += (t - stageAt) * 1e3;
   stageAt = t;
 }
+void timeStages(bool on) { STAGES = on; }
 void reportStages() {
   for (auto& [k, v] : STAGE_MS) printf("  %-14s %8.1f ms\n", k.c_str(), v);
   STAGE_MS.clear();
@@ -616,17 +614,18 @@ static std::vector<float> rotations(int steps, const std::vector<uint64_t>& seed
 // t = (2k + 1) / 2N; per transition the augmentation, churn min(80 / N, sqrt 2 - 1) only where 4e-4 <= sigma_prev <= 80,
 // noise 1.003 sqrt(max(1e-6, tHat^2 - sigma_prev^2)), and its second-order step - by default ONE call a step, the
 // correction's denoised structure taken as the first's, which makes the step x = noisy + 2 dt g1 (cuda/af3's
-// measurement: the same bonds for half the calls); CHAI_SECOND_ORDER=1 is chai-lab's two calls.
+// measurement: the same bonds for half the calls); --chai-second-order is chai-lab's two calls.
 // 🔴 AND ITS DEFAULT STEP IS THE EXPONENTIAL ONE (cuda/af3 8469ca1): x' = r^S noisy + (1 - r^S) D, r = sigma / tHat, S its
 // own 2 - the one-call step above is Euler at that scale - on its own schedule: at the page's 25 steps its 200 steps'
 // bonds (mainchain 0.063 -> 0.034 A, ligands 1/6 torn -> 0/6), crystals level (docs/AF3.md, "chai-1's sampler").
 // --update=euler is the sampler before; --schedule=geometric its endpoints at the same midpoints, even in log sigma;
-// --no-churn, --step-scale=; CHAI_SECOND_ORDER=1 on the exponential update is the exponential Heun step
+// --no-churn, --step-scale=; --chai-second-order on the exponential update is the exponential Heun step
+bool CHAI_SECOND_ORDER = false;
 static void sampleChai(int steps, int ns, size_t atoms, float* dX, const uint64_t* dSeeds, const float* dMask,
                        const std::vector<uint64_t>& seeds, const std::function<void(const float*, int, int)>& onStep) {
   int N = steps, T = N - 1;
   size_t all3 = atoms * 3 * ns;
-  static const bool secondOrder = getenv("CHAI_SECOND_ORDER") && atoi(getenv("CHAI_SECOND_ORDER"));
+  const bool secondOrder = CHAI_SECOND_ORDER;
   const bool geometric = SAMPLER.scheduleGiven && SAMPLER.geometric, exponential = SAMPLER.exponential;
   const double S = SAMPLER.stepScale > 0 ? SAMPLER.stepScale : 2.0;
   std::vector<double> levels(N);
@@ -741,19 +740,8 @@ std::vector<float> sample(int steps, const std::vector<uint64_t>& seeds, const s
         if (onStep) onStep(d, step, steps);
         // boltz2: the noisy copy rigid-aligned onto the answer, each sample. On the GPU (af3_rigid_align, float), so a
         // step never waits for the host: the wait and the restart idled the GPU ~0.5 ms a step, 7% of a 64-token
-        // fold's diffusion on an M5. LOCALFOLD_RIGID_HOST=1 the control: rigid.cuh in float64 on unified memory
-        static const bool hostAlign = getenv("LOCALFOLD_RIGID_HOST") && atoi(getenv("LOCALFOLD_RIGID_HOST")) != 0;
-        if (!hostAlign) {
-          run("af3_rigid_align", Grid{(uint32_t)ns, 1, 1}, 1024, RigidAlignArgs{dNoisy, d, dMask, dX, atoms, (float)coef, 0});
-          continue;
-        }
-        sync();
-        float* hNoisy = (float*)host(dNoisy);
-        const float* hAns = (const float*)host(d);
-        float* hX = (float*)host(dX);
-        for (int k = 0; k < ns; ++k)
-          rigidAlign(hNoisy + (size_t)k * n3, hAns + (size_t)k * n3, mask.data(), (int)atoms,
-                     hX + (size_t)k * n3, (float)coef);
+        // fold's diffusion on an M5 (against the host arm since removed: rigid.cuh in float64 on unified memory)
+        run("af3_rigid_align", Grid{(uint32_t)ns, 1, 1}, 1024, RigidAlignArgs{dNoisy, d, dMask, dX, atoms, (float)coef, 0});
       }
     }
     release(dRot);
