@@ -520,6 +520,7 @@ int foldMain(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && !strcmp(argv[1], "--specs-name")) { printf("%s\n", specsName("af2").c_str()); return 0; }
   if (argc < 2 || !strncmp(argv[1], "--", 2) || !strcmp(argv[1], "-h")) return lf::standalone::main("af2", argc, argv, foldMain);
   return foldMain(argc, argv);
 }

@@ -258,6 +258,7 @@ bool samplerRefused(const Opts& o) {
 int foldMain(int argc, char** argv);
 
 int main(int argc, char** argv) {
+  if (argc == 2 && !strcmp(argv[1], "--specs-name")) { printf("%s\n", specsName("bioemu2").c_str()); return 0; }
   if (argc == 2 && !strncmp(argv[1], "--list-weights=", 15)) {     // (every tensor of a weights directory, and its shape)
     for (auto& [n, shape] : Model::bundleShapes(argv[1] + 15)) {
       printf("%s [", n.c_str());

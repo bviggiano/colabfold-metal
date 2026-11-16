@@ -320,6 +320,7 @@ int foldMain(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 2 && !strcmp(argv[1], "--specs-name")) { printf("%s\n", specsName("ef2").c_str()); return 0; }
   for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--exact")) { refuseExact(); return 1; }   // (before a fetch or featurisation)
   if (argc < 2 || !strncmp(argv[1], "--", 2) || !strcmp(argv[1], "-h")) return lf::standalone::main("ef2", argc, argv, foldMain);
   return foldMain(argc, argv);

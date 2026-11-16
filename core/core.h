@@ -76,7 +76,7 @@ void dispatchInstance(const std::string& name, const std::string& decl, const vo
                       uint32_t threads, size_t smem = 0, const char* label = nullptr);
 void precompile();                          // the instances a previous run used, compiled now in parallel
 // the name of the list of GEMM instances a port's folds use (~/.cache/localfold/metal/<name>; a wheel ships one beside
-// the binaries, in metal-specs/)
+// the binaries, in metal-specs/): `cf-<port> --specs-name` prints it
 std::string specsName(const char* port);
 
 // ---------------------------------------------------------------- GEMM
