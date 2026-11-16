@@ -45,6 +45,10 @@ python3 af3/gate.py; python3 af2/gate.py; python3 ef2/gate.py; python3 bioemu2/g
    GATE_TMP) and build.sh `--archs=`/`--rpath=`/`--cuda-home=`. Only HOME (the default cache) and
    CUDA_VISIBLE_DEVICES remain. Metal's own getenv reads (item 3) and its gates' GATE_TMP should follow, and its
    ports accept these three flags through the shared front end once cpp/ is synced.
+2d. **colabfold-cuda split its READMEs (2026-11-16):** each port's README is the user reference and `dev/<port>.md`
+   holds the development log, moved verbatim. Doing the same here keeps the two repositories' docs one shape.
+   cpp/featurise/standalone.cpp's help changed with it (mol1 listed, ESMFold2's released models "downloaded the
+   first time", AF2's f16 accumulators, BioEmu2's summary file) - comes over with the cpp/ sync.
 3. **About 70 environment knobs read with `getenv` that no doc or script names** - the project's rule is no
    `LOCALFOLD_*` knobs or mutable globals. Each wants either its winning arm folded in or a parameter instead:
    `core/core.mm`'s GEMM/attention/norm arms (`LOCALFOLD_GEMM_{BK,FLOAT_ACC,TENSOR,TILE,VEC,WIDE,X_HALF}`,
