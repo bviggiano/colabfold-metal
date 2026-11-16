@@ -43,8 +43,6 @@ static const MTLGPUFamily APPLE10 = (MTLGPUFamily)1010;
 static const MTLLanguageVersion LANGUAGE4 = (MTLLanguageVersion)(4 << 16);
 
 namespace {
-void gpuBusyAdd(double gpuMs, double kernelMs);
-void gpuSpanAdd(double start, double end, double kernelMs);
 struct Alloc { id<MTLBuffer> buf; uint64_t addr; size_t size; };
 struct Stats { double syncMs = 0, compileMs = 0; long dispatches = 0, commits = 0, syncs = 0, staged = 0, allocs = 0, gemms = 0; };
 
@@ -75,9 +73,8 @@ struct Device {
   std::vector<std::pair<std::string, std::string>> specDecls;
   // the matrix units through Metal 4's tensor operations (gemm_tensor.metal): an Apple10 GPU (M5) on macOS 26
   bool tensorOps = false;
-  // profiling
-  bool profileOn = false;
-  static bool gpuBusyOn() { static const bool on = getenv("LF_GPUBUSY") != nullptr; return on; }
+  // profiling (setProfiling) and the memory report (setMemoryReport)
+  bool profiling = false, profileOn = false;
   std::vector<std::pair<std::string, id<MTLCommandBuffer>>> profiled;
   Stats stats;
   // scratch
@@ -89,9 +86,7 @@ struct Device {
   std::map<std::string, std::pair<int, size_t>> sharedName;     // a shared buffer's slot and the bytes it asked
   std::vector<std::pair<std::string, std::string>> families;     // prefix, family
   std::set<std::pair<std::string, std::string>> nests;           // (both orders)
-  size_t sharedMin = 32u << 20;
-  bool scribble = false;
-  std::string lastFamily;
+  static constexpr size_t sharedMin = 32u << 20;
   std::string familyOf(const std::string& name) const {
     size_t best = 0; std::string f;
     for (auto& [prefix, fam] : families)
@@ -111,8 +106,9 @@ struct Device {
     }
     return v;
   }
-  // LOCALFOLD_PEAK: what was held at the peak - the allocation that set it and the largest scratch beside it
-  bool peakTrace = getenv("LOCALFOLD_PEAK") != nullptr;
+  // the memory report (setMemoryReport, a port's --mem): what was held at the peak - the allocation that set it and
+  // the largest scratch beside it - and each stage's peak where releaseScratch ends it
+  bool peakTrace = false;
   const char* allocName = nullptr;
   std::string peakReport, stageReport;
   size_t stagePeak = 0;          // (since the last releaseScratch, which ends a stage: each stage's peak is printed there)
@@ -141,8 +137,8 @@ struct Device {
     std::lock_guard<std::recursive_mutex> l(mu);
     size_t n = std::max<size_t>((bytes + 255) & ~(size_t)255, 256);
     // released buffers the work in flight may still read are kept until it is done; past a bound, wait for it rather
-    // than hold both (a 522-token trunk pass held 0.9 GB of them beside its own 1.9). LOCALFOLD_BURIED_MB: the bound
-    static const size_t bound = (size_t)(getenv("LOCALFOLD_BURIED_MB") ? atof(getenv("LOCALFOLD_BURIED_MB")) : 128) << 20;
+    // than hold both (a 522-token trunk pass held 0.9 GB of them beside its own 1.9)
+    const size_t bound = (size_t)128 << 20;
     if (buried >= bound) sync();
     id<MTLBuffer> b = [dev newBufferWithLength:n + 65536 options:MTLResourceStorageModeShared];
     if (!b) die("out of memory: %.2f GB asked for with %.2f GB held", bytes / 1e9, held / 1e9);
@@ -171,8 +167,6 @@ struct Device {
   void release(const void* p) {
     if (!p) return;
     std::lock_guard<std::recursive_mutex> l(mu);
-    static const bool syncRelease = getenv("LOCALFOLD_SYNC_RELEASE") != nullptr;    // (debugging: lifetimes)
-    if (syncRelease) sync();
     auto it = allocs.find((uint64_t)p);
     if (it == allocs.end()) die("release of a pointer that is not an allocation's start");
     held -= it->second.size;
@@ -217,14 +211,6 @@ struct Device {
     }
     long seq;
     { std::lock_guard<std::mutex> g(inflightMu); seq = ++committedSeq; pending.insert(seq); }
-    // LF_GPUBUSY: every committed buffer's own GPU span, summed, with BATCHING LEFT ON - which is the one
-    // thing the per-dispatch profile cannot report, because it gives each dispatch a buffer of its own.
-    if (gpuBusyOn()) {
-      [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
-        gpuSpanAdd(done.GPUStartTime * 1e3, done.GPUEndTime * 1e3,
-                   (done.kernelEndTime - done.kernelStartTime) * 1e3);
-      }];
-    }
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
       if (done.error) {
         std::lock_guard<std::mutex> g(errorMu);
@@ -352,7 +338,7 @@ struct Device {
       // (the tensor instances in libraries of their own: another source, another language version - and none on a GPU
       // without the units, where a cached list from an M5 names them)
       std::vector<std::pair<std::string, std::string>> groups[2];
-      const bool tw = tensorOps && (!getenv("LOCALFOLD_GEMM_TENSOR") || atoi(getenv("LOCALFOLD_GEMM_TENSOR")) != 0);
+      const bool tw = tensorOps;
       for (auto& t : todo) {
         if (isTensor(t.first)) { if (tw) groups[1].push_back(t); }
         else if (!tw || (t.first.compare(0, 7, "gemm_hh") != 0 && t.first.compare(0, 9, "gemm_dual") != 0)) groups[0].push_back(t);
@@ -381,12 +367,8 @@ struct Device {
   id<MTLComputePipelineState> instance(const std::string& name, const std::string& decl) {
     if (id<MTLComputePipelineState> p = cached(name)) return p;
     if (precompiling.valid()) { precompiling.wait(); if (id<MTLComputePipelineState> p = cached(name)) return p; }
-    auto t0 = std::chrono::steady_clock::now();
     const bool tensor = isTensor(name);
     id<MTLComputePipelineState> p = pipelineOf(compile(std::string(tensor ? TENSOR_SOURCE : GEMM_SOURCE) + "\n" + decl + "\n", name, tensor), name);
-    if (getenv("LOCALFOLD_METAL_VERBOSE"))
-      fprintf(stderr, "metal: compiled %s in %.0f ms\n", name.c_str(),
-              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     remember(name, p);
     std::lock_guard<std::mutex> g(specMu);
     loadSpecs();
@@ -403,16 +385,6 @@ struct Device {
     if (threads > pso.maxTotalThreadsPerThreadgroup)
       die("a dispatch of %u threads a threadgroup to a kernel that takes at most %lu (%s)", threads,
           (unsigned long)pso.maxTotalThreadsPerThreadgroup, label ? label : "?");
-    // LOCALFOLD_CHECK_ARGS=1: every 8-byte word of the arguments that points into a RELEASED buffer is a use after
-    // release (debugging: the graveyard keeps it alive only until the work issued before the release is done)
-    static const bool checkArgs = getenv("LOCALFOLD_CHECK_ARGS") != nullptr;
-    if (checkArgs)
-      for (size_t o = 0; o + 8 <= argBytes; o += 8) {
-        uint64_t v; memcpy(&v, (const char*)args + o, 8);
-        for (auto& [tag, b] : graveyard)
-          if (v >= b.gpuAddress && v < b.gpuAddress + b.length)
-            die("%s: argument word %zu points into a released buffer (%lu bytes)", label ? label : "?", o / 8, (unsigned long)b.length);
-      }
     ensureEncoder();
     ++stats.dispatches;
     [enc setComputePipelineState:pso];
@@ -425,96 +397,6 @@ struct Device {
     }
     if (smem) [enc setThreadgroupMemoryLength:(smem + 15) & ~(size_t)15 atIndex:0];
     [enc dispatchThreadgroups:MTLSizeMake(g.x, g.y, g.z) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
-    // 🔴 LOCALFOLD_DUP=<substring> [LOCALFOLD_DUP_N=<k>]: THE ONE PER-FAMILY ATTRIBUTION THIS HARDWARE
-    // ALLOWS. The note above says why `sampleCountersInBuffer:` cannot time a dispatch inside the buffer a
-    // port really submits on an M5, and why the profile's buffer-per-dispatch form measures something else -
-    // which left the gap between a step's GPU-busy time and the sum of its per-dispatch times attributable
-    // only by Xcode. Duplication asks the same question from the other side: issue every dispatch whose
-    // label contains <substring> k extra times, with the SAME pipeline, the SAME arguments and the SAME
-    // threadgroup memory, in the SAME batched encoder - so the marginal wall cost of k extra passes of that
-    // family, measured ABBA against the control, is that family's cost inside the batching that ships.
-    //
-    // 🔴 AND ITS OWN FALSIFICATION IS BIT-IDENTITY, which is the whole reason it is sound. A compute
-    // encoder's dispatches are serial by default, so a second pass over the same inputs re-derives the same
-    // output for a kernel that is a function of its inputs - and a kernel that ACCUMULATES into its output
-    // (a residual add, an in-place gate) is not, and doubles it. So a duplication run whose fold is not
-    // bit-identical to the control's is REFUSED rather than read: the delta then prices a different
-    // computation. Same shape as LOCALFOLD_SCRIBBLE, which also proves itself by staying bit-identical.
-    //
-    // 🔴 AND IT IS A MARGINAL COST, NOT A TOTAL. A starved dispatch's second copy can overlap with work the
-    // first could not, so for a family that does not fill the device the delta is a LOWER BOUND on its
-    // share; for one that saturates it, the delta is its cost. Read it with the dispatch's own occupancy.
-    //
-    // 🔴 AND THE FIRST REPORT FROM THIS KNOB WAS VACUOUS FOR THREE OF ITS FIVE FAMILIES - the correction is
-    // kept because it is the lesson. `LOCALFOLD_DUP="triangle gate"` matched NOTHING: the GEMM sites built
-    // their dispatch label only `if (D().profileOn)` (see `dupLabelWanted` above), so with profiling off
-    // every GEMM dispatch was unlabelled, the oracle passed trivially, and "bit-identical under duplication"
-    // was reported for three families that had never been duplicated. THE DISPATCH COUNT IS THE TELL and is
-    // now how every family is admitted: +0 of 5675 is no match, where `rfd4p_rms_norm` is +461 and a bare
-    // `gemm` is +2713, exactly the GEMM count. Checking that the arm MOVED the thing it names costs one run.
-    //
-    // 🔴 THE REAL SAFETY MAP, with the labels matching and each delta confirmed against the profile's own
-    // per-pass counts (triangle gate +196 = 14 a pass x 14 passes, gated add +588 = 42, pair-transition-out
-    // +98 = 7, attention +196 = 14): bit-identical for `triangle gate`, `attention`, `rfd4p_adaln_rows` and
-    // `lf_center_norm`; REFUSED for `gated add`, `pair-transition-out` and `rfd4p_rms_norm`. The refusals are
-    // exactly the kernels whose names say they ACCUMULATE into their output - a residual add, a transition's
-    // residual store, an in-place norm - so a second pass adds or renormalises twice. The knob prices the
-    // four and declines the three rather than mispricing them.
-    //
-    // 🔴 AND THE ATTRIBUTION, ABBA on an idle machine, 180 tokens, GPU-busy ms a PASS (sd 0.33 ms on 123.6,
-    // 0.27%, so these are resolved; the A arms drift +4% across the sweep and the ABBA brackets cancel it):
-    //
-    //     family               delta a pass    share of a 124 ms pass
-    //     triangle gate            31.2 ms            25.1%
-    //     lf_center_norm            4.3 ms             3.4%
-    //     attention                 0.2 ms             0.1%
-    //     rfd4p_adaln_rows          0.2 ms             0.1%
-    //
-    // The triangle's gate at 25.1% agrees with the profile's independent 22.1%, by a different instrument in
-    // a different form (batched marginal cost against buffer-per-dispatch GPU time), which is the first
-    // cross-check this port's step attribution has had. It confirms the lever main.mm already names.
-    //
-    // 🔴 AND READ THE 0.1% CORRECTLY, BECAUSE IT IS NOT "ATTENTION IS FREE". It is a MARGINAL cost: doubling
-    // every attention dispatch costs 0.2 ms, so there is spare capacity in whatever resource attention uses
-    // and no attention change can pay here - but it does NOT say attention is 0.1% of a pass. A starved
-    // dispatch's second copy overlaps with work the first could not. The same caveat caps the other three
-    // from below. What the table licenses is a ranking of what MORE work costs, which is exactly the question
-    // "is this worth optimising" asks, and it says: the pair track, and nothing else.
-    // 🔴 AND NOT UNDER THE PROFILE, WHICH WOULD CORRUPT THE OTHER INSTRUMENT SILENTLY. The profile path
-    // below gives each dispatch a command buffer and attributes that buffer's whole GPU time to the one
-    // label - and a duplicate is encoded into the SAME buffer, so `LOCALFOLD_PROFILE=1 LOCALFOLD_DUP=x`
-    // would report x at (1 + dupN)x its real time with nothing to say so. main.mm presents the two as an
-    // INDEPENDENT cross-check (22.1% profiled against 25.1% duplicated), which is only true if they are run
-    // in separate processes; this makes that structural rather than a convention a reader has to know.
-    // (and `!profileOn` is evaluated PER DISPATCH, not folded into the static: `profileOn` is true only for
-    //  the one profiled step, so a static initialised on the first dispatch would answer for the whole run -
-    //  which is how the first version of this guard passed its own test while duplicating 196 dispatches)
-    static const char* dupWant = getenv("LOCALFOLD_DUP");
-    if (dupWant && *dupWant && !profileOn && label && strstr(label, dupWant)) {
-      static const int dupN = getenv("LOCALFOLD_DUP_N") ? atoi(getenv("LOCALFOLD_DUP_N")) : 1;
-      for (int i = 0; i < dupN; ++i) {
-        ++stats.dispatches;
-        [enc dispatchThreadgroups:MTLSizeMake(g.x, g.y, g.z) threadsPerThreadgroup:MTLSizeMake(threads, 1, 1)];
-      }
-    }
-    // LOCALFOLD_SYNC_EACH=1: every dispatch waited for and checked, a failure named by its kernel (debugging)
-    static const bool syncEach = getenv("LOCALFOLD_SYNC_EACH") != nullptr;
-    if (syncEach) {
-      id<MTLCommandBuffer> mine = cb;
-      commit();
-      [mine waitUntilCompleted];
-      if (mine.error) die("the GPU failed in %s: %s", label ? label : "?", mine.error.localizedDescription.UTF8String);
-      return;
-    }
-    static const bool commitEach = getenv("LOCALFOLD_COMMIT_EACH") != nullptr;
-    if (commitEach) {                       // (each its own command buffer, unwaited: a failure named by its kernel)
-      std::string lab = label ? label : "?";
-      [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
-        if (done.error) fprintf(stderr, "the GPU failed in %s: %s\n", lab.c_str(), done.error.localizedDescription.UTF8String);
-      }];
-      commit();
-      return;
-    }
     if (profileOn && label) {               // (a command buffer a dispatch: its GPU time is the kernel's)
       id<MTLCommandBuffer> mine = cb;
       commit();
@@ -524,72 +406,8 @@ struct Device {
     }
   }
 };
-static std::mutex GPU_BUSY_MU;
-static double GPU_BUSY_MS = 0, GPU_KERNEL_MS = 0;
-static long GPU_BUSY_N = 0;
-// 🔴 THE SPANS, NOT THEIR SUM. Several command buffers are in flight at once, so adding up every
-// `GPUEndTime - GPUStartTime` DOUBLE-COUNTS the overlap - and that is not a small effect: summed, this
-// reported the same GPU time per step whether the port ran 6 buffers a step or 744, which is what gave the
-// mistake away. The union of the spans is the GPU's real busy time; their sum is not.
-static std::vector<std::pair<double, double>> GPU_SPANS;
-void gpuBusyAdd(double gpuMs, double kernelMs) { (void)gpuMs; (void)kernelMs; }
-void gpuSpanAdd(double start, double end, double kernelMs) {
-  std::lock_guard<std::mutex> g(GPU_BUSY_MU);
-  GPU_SPANS.push_back({start, end});
-  GPU_KERNEL_MS += kernelMs; ++GPU_BUSY_N;
-}
-void gpuBusySnapshot(double* gpu, double* kern, long* n, double* span);
 Device& D() { static Device* d = new Device(); return *d; }
-void gpuBusySnapshot(double* gpu, double* kern, long* n, double* span) {
-  std::lock_guard<std::mutex> g(GPU_BUSY_MU);
-  std::vector<std::pair<double, double>> v = GPU_SPANS;
-  std::sort(v.begin(), v.end());
-  double busy = 0, at = -1, end = -1, first = v.empty() ? 0 : v.front().first, last = 0;
-  for (auto& [a, b] : v) {
-    if (a > end) { if (end > at) busy += end - at; at = a; end = b; }
-    else if (b > end) end = b;
-    last = std::max(last, b);
-  }
-  if (end > at) busy += end - at;
-  *gpu = busy; *kern = GPU_KERNEL_MS; *n = GPU_BUSY_N; *span = last - first;
-}
 }  // namespace
-
-// 🔴 AND PER-DISPATCH TIMING INSIDE A BATCHED BUFFER IS NOT AVAILABLE ON THIS HARDWARE, established by trying
-// it rather than assumed. `MTLComputeCommandEncoder sampleCountersInBuffer:` is the way to timestamp each
-// dispatch in the buffer a port really submits - the profile's buffer-per-dispatch form changes the thing it
-// measures - and an Apple M5 answers `supportsCounterSampling:` with **AtStageBoundary yes, AtDrawBoundary no,
-// AtDispatchBoundary NO, AtTileDispatchBoundary no, AtBlitBoundary no**, with `timestamp` its only counter set.
-// A stage boundary is a render encoder's, so a compute encoder asserts outright:
-//   "sampleCountersInBuffer:atSampleIndex:withBarrier not supported on this device"
-// (it is the `supportsCounterSampling:` answer that misleads - it says yes for a point a compute encoder
-// cannot use). So the gap between a step's GPU-busy time and the sum of its per-dispatch times cannot be
-// attributed from code on this Mac; it wants Xcode's Metal System Trace. The attempt was written and is not
-// kept: a branch that cannot run on the hardware it was written for is how a port grows a second, wrong
-// implementation.
-// 🔴 AND IT IS RESET PER DESIGN, because the spans are GLOBAL and the divisor is not. `GPU_SPANS` is
-// appended to for the life of the process while `gpuBusyReport`'s `over` is one design's steps or passes, so
-// a campaign's SECOND design was divided by BOTH designs' spans: a 3-design run at 180 tokens read 124.0,
-// then 254.1, then 388.9 ms a pass, which is the running total over 180 and looks exactly like catastrophic
-// thermal drift. The real per-design figures are 124.0, 130.1, 134.7. This was worked around by hand once
-// (subtracting the previous line) before being fixed, which is how a reporting bug becomes a wrong number in
-// a note. The caller resets at the top of each design, after a drain so no span lands in the wrong one.
-void gpuBusyReset() {
-  std::lock_guard<std::mutex> g(GPU_BUSY_MU);
-  GPU_SPANS.clear();
-  GPU_BUSY_MS = 0; GPU_KERNEL_MS = 0; GPU_BUSY_N = 0;
-}
-void gpuBusyReport(const char* what, int over, const char* unit) {
-  double gpu = 0, kern = 0, span = 0; long n = 0;
-  gpuBusySnapshot(&gpu, &kern, &n, &span);
-  if (!n) return;
-  fprintf(stderr, "%s: %ld command buffers, GPU busy %.1f ms of a %.1f ms span (%.0f%% busy)", what, n, gpu,
-          span, span > 0 ? 100 * gpu / span : 0.0);
-  // the unit is the caller's, because this is called once a STEP and once a PASS and a fixed "a step" made
-  // the per-pass line contradict its own label
-  if (over > 0) fprintf(stderr, ", %.1f ms a %s over %d", gpu / over, unit ? unit : "step", over);
-  fprintf(stderr, "\n");
-}
 
 // ---------------------------------------------------------------- memory
 void* alloc(size_t bytes) { return D().alloc(bytes); }
@@ -602,43 +420,23 @@ size_t peakLive() { return D().peakLive; }
 void resetPeak() { D().peak = D().held; }
 // SHARED SCRATCH. A fold's modules run one after another, so the large buffers of one are dead while another runs: a
 // port names its families (name prefixes) and which of them are NESTED - live around each other's turn - and every
-// buffer of a family of LOCALFOLD_SHARED_MIN bytes or more (32 MB) aliases a slot that no buffer of its own family, or
-// of one nested with it, holds. A slot grows to its largest holder (the others' bytes are lost, which their families'
-// deadness allows) and is freed with its last holder. LOCALFOLD_SHARED_SCRATCH=0 the control: every buffer its own.
-// The proof is LOCALFOLD_SCRIBBLE=1: at every change of family every slot but those of a family nested with either side
-// is filled with NaN bytes, and the fold must stay bit-identical to the control's (docs/CUDA-TO-METAL.md, 1) - with
-// LOCALFOLD_SHARED_MIN=65536 too, which stands in for a long fold's sizes.
+// buffer of a family of 32 MB or more aliases a slot that no buffer of its own family, or of one nested with it,
+// holds. A slot grows to its largest holder (the others' bytes are lost, which their families' deadness allows) and is
+// freed with its last holder. (Its proof was a scribble - at every change of family every slot but those of a family
+// nested with either side filled with NaN bytes, the fold bit-identical to every buffer its own - which went with its
+// LOCALFOLD_SCRIBBLE, LOCALFOLD_SHARED_SCRATCH, _SKIP and _MIN switches in the knob cleanup.)
 void shareScratch(std::initializer_list<std::pair<const char*, const char*>> families,
                   std::initializer_list<std::pair<const char*, const char*>> nested) {
   Device& d = D();
   std::lock_guard<std::recursive_mutex> l(d.mu);
-  static const bool off = getenv("LOCALFOLD_SHARED_SCRATCH") && !atoi(getenv("LOCALFOLD_SHARED_SCRATCH"));
-  if (off) return;
   d.families.clear(); d.nests.clear();
-  // LOCALFOLD_SHARED_SKIP=fam,fam: those families' buffers their own (bisecting a family the scribble finds unsafe)
-  std::string skip = getenv("LOCALFOLD_SHARED_SKIP") ? std::string(",") + getenv("LOCALFOLD_SHARED_SKIP") + "," : "";
-  for (auto& [prefix, fam] : families)
-    if (skip.find("," + std::string(fam) + ",") == std::string::npos) d.families.push_back({prefix, fam});
+  for (auto& [prefix, fam] : families) d.families.push_back({prefix, fam});
   for (auto& [a, b] : nested) { d.nests.insert({a, b}); d.nests.insert({b, a}); }
-  if (const char* m = getenv("LOCALFOLD_SHARED_MIN")) d.sharedMin = (size_t)atoll(m);
-  d.scribble = getenv("LOCALFOLD_SCRIBBLE") && atoi(getenv("LOCALFOLD_SCRIBBLE"));
 }
 void* scratchBytes(const std::string& name, size_t bytes) {
   Device& d = D();
   std::lock_guard<std::recursive_mutex> l(d.mu);
   const std::string fam = d.families.empty() ? std::string() : d.familyOf(name);
-  if (!fam.empty() && fam != d.lastFamily) {
-    if (d.scribble && !d.lastFamily.empty())
-      for (auto& slot : d.slots) {
-        bool live = false;
-        for (auto& h : slot.holders) {     // (a family's own bytes are not kept across another's turn: scribbled too)
-          std::string hf = d.familyOf(h);
-          live |= (hf != fam && d.nested(hf, fam)) || (hf != d.lastFamily && d.nested(hf, d.lastFamily));
-        }
-        if (slot.p && !live) fill(slot.p, 0xff, slot.bytes);
-      }
-    d.lastFamily = fam;
-  }
   auto sh = d.sharedName.find(name);
   if (sh != d.sharedName.end()) {
     Device::Slot& slot = d.slots[sh->second.first];
@@ -719,7 +517,6 @@ void releaseScratch(std::initializer_list<const char*> prefixes) {
     if (slot.holders.empty()) { d.release(slot.p); slot = Device::Slot{}; }
     it = d.sharedName.erase(it);
   }
-  if (prefixes.size() == 0) d.lastFamily.clear();
   d.stagePeak = d.held;
 }
 size_t scratchHeld() { size_t s = 0; for (auto& e : D().scratchEntries()) s += e.second; return s; }
@@ -855,7 +652,6 @@ void dispatchInstance(const std::string& name, const std::string& decl, const vo
 void precompile() { D().precompile(); }
 
 // ---------------------------------------------------------------- GEMM
-int GEMM_EXTRA_EP = 0;
 namespace {
 std::mutex ptrsMu;
 std::unordered_map<uint64_t, bool> ptrsAlignedOf;
@@ -864,27 +660,9 @@ bool ptrsAligned(uint64_t array) {
   auto it = ptrsAlignedOf.find(array);
   return it != ptrsAlignedOf.end() && it->second;
 }
-// The matrix units' GEMM (gemm_tensor.metal): half operands, any output, every epilogue. LOCALFOLD_GEMM_TENSOR=0 keeps
-// lf_gemm (the control); read at every call, as the bench's arms set it.
-bool tensorWanted() {
-  const char* e = getenv("LOCALFOLD_GEMM_TENSOR");
-  return D().tensorOps && !(e && !strcmp(e, "0"));
-}
-// 🔴 THE DISPATCH LABEL MUST EXIST FOR `LOCALFOLD_DUP` TOO, NOT ONLY UNDER THE PROFILE - and this is the
-// correction to a measurement that was VACUOUS. Both GEMM sites below composed `lab` only `if
-// (D().profileOn)` and otherwise passed `nullptr`, so with profiling off every GEMM dispatch was UNLABELLED
-// and `LOCALFOLD_DUP="triangle gate"` matched nothing at all. Its oracle then passed trivially, and three
-// families were reported "bit-identical under duplication" having never been duplicated: the dispatch count
-// is the tell, +0 of 5675 where `rfd4p_rms_norm` is +461 and a bare `gemm` is +2713 (exactly the GEMM count).
-// A control that cannot vary the thing under test is not a control, which is this tree's own recurring
-// lesson and was walked into anyway. The label is cheap (one snprintf a dispatch) and only built when one of
-// the two switches asks for it.
-static bool dupLabelWanted() {
-  static const char* e = getenv("LOCALFOLD_DUP");
-  return e && *e;
-}
+// The matrix units' GEMM (gemm_tensor.metal): half operands, any output, every epilogue, wherever the GPU has them
+bool tensorWanted() { return D().tensorOps; }
 bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* label) {
-  static const bool floatAcc = getenv("LOCALFOLD_GEMM_FLOAT_ACC") && strcmp(getenv("LOCALFOLD_GEMM_FLOAT_ACC"), "0") != 0;
   // a half output takes a half destination even where the caller asked for float accumulation: the matrix units sum a
   // whole run wider than half and round once on the way out (6MRR's and 5CAJ's folds unchanged to the PDB's 0.001 A;
   // 512 x 65025 x 128 with a bias 0.86 ms against 1.41 into a float destination - the float tile's register cost)
@@ -897,9 +675,9 @@ bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* lab
   // (the coupling combine, 32768, reads its product in float: a half tile rounds Z before a sum that cancels)
   // (the gated residual, 16384, too: d1778df5 summed its product in a half tile for ~1% of Boltz-2's diffusion, and the
   // selftest's gate residual went 4.2e-8 -> 5.9e-5 of the whole residual - the update itself rounded before the add;
-  // LOCALFOLD_GATE_HALF_ACC=1 is that arm: 6MRR 5 x 200, 3.70 / 3.73 s float against 3.66 / 3.71 half)
-  static const bool gateHalf = getenv("LOCALFOLD_GATE_HALF_ACC") && atoi(getenv("LOCALFOLD_GATE_HALF_ACC")) != 0;
-  const bool hacc = !floatAcc && ((tc_ == F16 && a.beta == 0.f && !scaledHalf && !(a.epilogue & (64 | 8192 | 32768 | 16384))) || (gateHalf && (a.epilogue & 16384)));
+  // that arm, LOCALFOLD_GATE_HALF_ACC, was removed in the knob cleanup: 6MRR 5 x 200, 3.70 / 3.73 s float against 3.66 /
+  // 3.71 half)
+  const bool hacc = tc_ == F16 && a.beta == 0.f && !scaledHalf && !(a.epilogue & (64 | 8192 | 32768 | 16384));
   const bool tri = a.epilogue & 256;
   const bool plain = !tri && (a.epilogue & ~6) == 0 && (a.alpha == 1.f || !hacc) && a.beta == 0.f;
   // the tile: TM rows along n by TN columns along m. A short n (up to 128) in one tile row, rounded up to 16, 64 columns
@@ -915,21 +693,17 @@ bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* lab
   }
   // a plain product over a short K (up to 128) and a tall n: 32 x 256 tiles, the activations read half as often
   // (512 x 65025 x 128 half: 0.819 ms against 0.893 at 64 x 128; 1024 wide 1.689 against 1.851; at K 256 it loses,
-  // 2.960 against 2.886). LOCALFOLD_GEMM_WIDE=0 the control
-  static const bool wideWanted = !getenv("LOCALFOLD_GEMM_WIDE") || atoi(getenv("LOCALFOLD_GEMM_WIDE")) != 0;
-  if (wideWanted && (plain || (a.epilogue & (128 | 1048576))) && a.n > 128 && a.k <= 128 && a.m % 256 == 0 &&
+  // 2.960 against 2.886)
+  if ((plain || (a.epilogue & (128 | 1048576))) && a.n > 128 && a.k <= 128 && a.m % 256 == 0 &&
       (a.m / 256) * ((a.n + 31) / 32) >= 8) { tm = 32; tn = 256; }
-  else if (wideWanted && (plain || (a.epilogue & 128)) && a.n > 80 && a.n <= 128 && a.m >= 1024 && a.m % 128 == 0) { tm = 32; tn = 128; }
-  if (const char* t = getenv("LOCALFOLD_GEMM_TILE")) sscanf(t, "%dx%d", &tm, &tn);
+  else if ((plain || (a.epilogue & 128)) && a.n > 80 && a.n <= 128 && a.m >= 1024 && a.m % 128 == 0) { tm = 32; tn = 128; }
   const bool triReg = tri && (a.epilogue & 512);
   if (triReg || (a.epilogue & (32768 | 524288))) { tm = 64; tn = a.m >= 128 ? 128 : 64; }
-  // the general epilogues in registers, 4 columns at a time (LOCALFOLD_GEMM_VEC=0 the control): where the tile is
-  // 64 rows and everything the epilogue touches is 4-element aligned
-  static const bool vecWanted = !getenv("LOCALFOLD_GEMM_VEC") || atoi(getenv("LOCALFOLD_GEMM_VEC")) != 0;
+  // the general epilogues in registers, 4 columns at a time: where the tile is 64 rows and everything the epilogue
+  // touches is 4-element aligned
   auto al4 = [](uint64_t p, int64_t ld) { return p % 16 == 0 && ld % 4 == 0; };
   // (a 256-wide output whose next LayerNorm is wanted: 32 x 256 or 16 x 256 tiles, a whole row each)
-  static const bool lnWanted = !getenv("LOCALFOLD_LN_EMIT") || atoi(getenv("LOCALFOLD_LN_EMIT")) != 0;
-  if (a.lnOut && lnWanted && !tri && !getenv("LOCALFOLD_GEMM_TILE")) {
+  if (a.lnOut && !tri) {
     // (an outer product's add normalises over its own group, tgN wide: a row a tile wide is a group only where tgN is the
     // row - L x 128 = 256 at TWO tokens took the 256-wide norm over two tokens' channels and read past lnScale)
     if ((a.m == 256 && (!(a.epilogue & 8192) || a.tgN == 256)) || (a.m == 512 && (!(a.epilogue & (8192 | 16384)) || ((a.epilogue & 8192) && a.tgN == 512)))) { tm = a.m == 512 ? 32 : (a.n <= 128 ? 16 : 32); tn = 256; }
@@ -938,7 +712,7 @@ bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* lab
     else if (a.m == 128 || ((a.epilogue & (8192 | 16384)) && a.m % 128 == 0)) { tm = 64; tn = 128; }
     else if (a.m == 64) { tm = 64; tn = 64; }
   }
-  const bool vecEp = vecWanted && !plain && !tri && !(a.epilogue & (128 | 256)) &&
+  const bool vecEp = !plain && !tri && !(a.epilogue & (128 | 256)) &&
                      (!(a.epilogue & 32768) || (a.epilogue & 131072)) &&
                      (!(a.epilogue & 262144) || (al4(a.C, a.ldc) && al4(a.aux, a.ldaux))) &&
                      (tm == 64 || ((tm == 32 || tm == 16) && tn == 256) || (!(a.epilogue & 32768) && tm % 16 == 0 && tn % 32 == 0)) &&
@@ -947,7 +721,7 @@ bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* lab
                                (a.beta == 0.f || ptrsAligned(a.C))
                              : al4(a.D, a.ldd) && al4(a.D + 0, a.sd) && (a.beta == 0.f && !(a.epilogue & (64 | 1048576)) ? true : al4(a.C, a.ldc) && al4(a.C, a.sc))) &&
                      (!(a.epilogue & 64) || al4(a.aux, a.ldaux)) && (!(a.epilogue & 4) || a.bias % 16 == 0);
-  const bool swigluReg = vecWanted && (a.epilogue & 128) && !(a.epilogue & ~(128 | 4)) &&
+  const bool swigluReg = (a.epilogue & 128) && !(a.epilogue & ~(128 | 4)) &&
                          a.m % 16 == 0 && a.ldd % 4 == 0 && a.D % 8 == 0 && (!(a.epilogue & 4) || a.bias % 16 == 0) &&
                          tm % 16 == 0 && tn % 32 == 0;
   if ((a.epilogue & 4096) && !vecEp) die("gemm: the permuted store needs the vector epilogue's alignment");
@@ -963,7 +737,7 @@ bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* lab
   if (tri && tn % 32) die("gemm: the triangle gate wants a tile 32 columns wide or more, not %d", tn);
   if (tm % 16 || tn % 16 || tm < 16 || tn < 16) die("gemm: no %d x %d tensor tile", tm, tn);
   // the next LayerNorm emitted by the epilogue (Gemm::lnOut): a float output whose rows are one tile wide
-  const bool lnEmit = a.lnOut && lnWanted && vecEp &&
+  const bool lnEmit = a.lnOut && vecEp &&
                       // (the gated residual, 16384, emits only at 64 x 128 - gemm_tensor.metal's float tile has no other
                       // emitting form - so the 64 x 64 and 256-wide clauses are not its: they would mark lnOut written)
                       ((tm == 64 && tn == 64 && a.m == 64 && !hacc && !(a.epilogue & 16384)) ||
@@ -991,7 +765,7 @@ bool gemmTensorRun(DT tc_, GemmArgs a, int batch, bool accFloat, const char* lab
   const uint32_t gx = (lnEmit && (!(a.epilogue & 8192) || a.m == a.tgN)) ? 1u : (uint32_t)((a.m + tn - 1) / tn);
   Grid grid{gx, (uint32_t)((a.n + tm - 1) / tm), (uint32_t)batch};
   std::string lab;
-  if (D().profileOn || dupLabelWanted()) {
+  if (D().profileOn) {
     char b[160]; snprintf(b, sizeof b, "%s %s %dx%dx%d%s", label ? label : "gemm", name.c_str() + 6, a.m, a.n, a.k, batch > 1 ? " batched" : "");
     lab = b;
   }
@@ -1003,10 +777,8 @@ bool gemmRun(DT ta_, DT tb_, DT tc_, GemmArgs a, int batch, bool halfMma, bool a
   ++D().stats.gemms;
   if (ta_ == F16 && tb_ == F16 && tensorWanted()) return gemmTensorRun(tc_, a, batch, accFloat, label);
   // a float X the caller lets be staged in half (lf_gemm's hmma rounds it to half on the way in): rounded to half here
-  // instead, into one reused buffer (stream order keeps it), and the product on the matrix units.
-  // LOCALFOLD_GEMM_X_HALF=0 the control
-  static const bool xHalf = !getenv("LOCALFOLD_GEMM_X_HALF") || atoi(getenv("LOCALFOLD_GEMM_X_HALF")) != 0;
-  if (xHalf && ta_ == F16 && tb_ == F32 && halfMma && !a.ptrs) {
+  // instead, into one reused buffer (stream order keeps it), and the product on the matrix units
+  if (ta_ == F16 && tb_ == F32 && halfMma && !a.ptrs) {
     const size_t span = (size_t)(batch - 1) * a.sb + (a.tb ? (size_t)(a.k - 1) * a.ldb + a.n : (size_t)(a.n - 1) * a.ldb + a.k);
     static half* xh = nullptr; static size_t xhCap = 0;
     if (span > xhCap) { if (xh) release(xh); xhCap = span + span / 4; xh = allocT<half>(xhCap); }
@@ -1015,12 +787,11 @@ bool gemmRun(DT ta_, DT tb_, DT tc_, GemmArgs a, int batch, bool halfMma, bool a
     tb_ = F16;
     if (tensorWanted()) return gemmTensorRun(tc_, a, batch, accFloat, label);
   }
-  static const bool lnWanted = !getenv("LOCALFOLD_LN_EMIT") || atoi(getenv("LOCALFOLD_LN_EMIT")) != 0;
   const bool lnEmit = a.lnOut && !(a.epilogue & (128 | 256 | 4096 | 16384 | 32768 | 262144 | 524288 | 1048576)) &&
-                      !a.ptrs && batch == 1 && !getenv("LOCALFOLD_GEMM_TILE") &&
+                      !a.ptrs && batch == 1 &&
                       // (64 wide only: lf_gemm's native square tile. At 128 and 256 the tile narrows to 32 and 16 rows and reads
                       // its X 2-4x over - a measured loss, kept opt-in by 557fcc3e and taken by nothing, so gone)
-                      a.m == 64 && lnWanted &&
+                      a.m == 64 &&
                       a.ldd % 4 == 0 && a.lnOut % 16 == 0 && a.lnScale % 16 == 0 && a.lnOffset % 16 == 0 &&
                       a.lnOut2 % 16 == 0 && a.lnScale2 % 16 == 0 && a.lnOffset2 % 16 == 0;
   if (!lnEmit) {
@@ -1059,20 +830,17 @@ bool gemmRun(DT ta_, DT tb_, DT tc_, GemmArgs a, int batch, bool halfMma, bool a
   if ((a.epilogue & (128 | 32768)) && tc < 32) tc = 32;
   if (a.epilogue & 256) tc = 64;
   if (lnEmit) { tr = 64; tc = 64; }
-  if (const char* t = getenv("LOCALFOLD_GEMM_TILE")) sscanf(t, "%dx%d", &tr, &tc);
   if (tr % 16 || tc % 16 || tr < 16 || tc < 16) die("gemm: no %d x %d tile", tr, tc);
   auto esize = [](DT t) { return t == F32 ? 4 : 2; };
   bool vec = a.lda % 8 == 0 && a.ldb % 8 == 0 &&
              (a.ptrs || (a.sa % 8 == 0 && a.sb % 8 == 0 && a.A % (8 * esize(ta_)) == 0 && a.B % (8 * esize(tb_)) == 0));
   if (vec) a.biasType |= 256;
-  int bk = (tc >= 48 && tr >= 48) || (tc == 32 && tr >= 80) || tc >= 128 ? 16 : 32;
-  if (const char* e = getenv("LOCALFOLD_GEMM_BK")) bk = atoi(e);
-  static const bool floatAcc = getenv("LOCALFOLD_GEMM_FLOAT_ACC") && strcmp(getenv("LOCALFOLD_GEMM_FLOAT_ACC"), "0") != 0;
-  const bool hacc = !lnEmit && !floatAcc && !accFloat && a.beta == 0.f && !(a.epilogue & (64 | 8192)) && ta_ == F16 && tb_ == F16 && tc_ == F16;
+  const int bk = (tc >= 48 && tr >= 48) || (tc == 32 && tr >= 80) || tc >= 128 ? 16 : 32;
+  const bool hacc = !lnEmit && !accFloat && a.beta == 0.f && !(a.epilogue & (64 | 8192)) && ta_ == F16 && tb_ == F16 && tc_ == F16;
   const bool hmma = halfMma && !(ta_ == F16 && tb_ == F16);     // (half staging of an f32 operand)
   const bool extEp = (a.epilogue & (4096 | 8192 | 16384 | 32768 | 262144 | 524288 | 1048576)) != 0;
   auto mtype = [](DT t) { return t == F32 ? "float" : "half"; };
-  int ep = (a.epilogue & 256 ? 1 : 0) | (hacc ? 8 : 0) | (hmma ? 32 : 0) | (extEp ? 64 : 0) | (lnEmit ? 128 : 0) | GEMM_EXTRA_EP;
+  int ep = (a.epilogue & 256 ? 1 : 0) | (hacc ? 8 : 0) | (hmma ? 32 : 0) | (extEp ? 64 : 0) | (lnEmit ? 128 : 0);
   std::string targs = std::string(mtype(ta_)) + ", " + mtype(tb_) + ", " + mtype(tc_) + ", " + std::to_string(tr) + ", " +
                       std::to_string(tc) + ", " + (a.ta ? "true" : "false") + ", " + (a.tb ? "true" : "false") + ", " +
                       std::to_string(bk) + ", " + std::to_string(ep);
@@ -1082,7 +850,7 @@ bool gemmRun(DT ta_, DT tb_, DT tc_, GemmArgs a, int batch, bool halfMma, bool a
   std::string decl = "template [[host_name(\"" + name + "\")]] kernel void lf_gemm<" + targs + ">(constant GemmArgs&, uint3, uint, uint, uint);";
   Grid grid{(uint32_t)((a.m + tc - 1) / tc), (uint32_t)((a.n + tr - 1) / tr), (uint32_t)batch};
   std::string lab;
-  if (D().profileOn || dupLabelWanted()) {
+  if (D().profileOn) {
     char b[160]; snprintf(b, sizeof b, "%s %s %dx%dx%d%s", label ? label : "gemm", name.c_str() + 5, a.m, a.n, a.k, batch > 1 ? " batched" : "");
     lab = b;
   }
@@ -1120,9 +888,8 @@ bool gemm(const Gemm& g) {
   return gemmRun(g.tw, g.tx, g.ty, gemmArgs(g), g.batch, g.half, g.accFloat, g.label);
 }
 bool gemmGatedRows(const Gemm& g, const float* gate, int ldg, const int* map) {
-  static const bool on = !getenv("LOCALFOLD_GATED_ROWS") || atoi(getenv("LOCALFOLD_GATED_ROWS")) != 0;
   const int ldy = g.ldy ? g.ldy : g.out;
-  if (!on || !gemmExtendedEpilogues() || g.tw != F16 || g.tx != F16 || g.ty != F32 || g.batch != 1 || g.out % 4 ||
+  if (!gemmExtendedEpilogues() || g.tw != F16 || g.tx != F16 || g.ty != F32 || g.batch != 1 || g.out % 4 ||
       ldy % 4 || ldg % 4 || ((uint64_t)g.Y & 15) || ((uint64_t)gate & 15) || g.bias || g.beta != 0.f || g.lnOut || g.Yin)
     return false;
   GemmArgs a = gemmArgs(g);
@@ -1153,12 +920,10 @@ bool gemmGatedAdd(const half* X, const half* W, const half* aux, half* pair, siz
 static bool gatedAddDual(const half* Xg, const half* Wg, const half* Xv, const half* Wv, void* pair, DT tp, size_t rows, int in,
                          int out, const float* biasG, const float* biasV, half* vTmp, const char* label,
                          half* lnOut, const float* lnScale, const float* lnOffset, float lnEps) {
-  static const bool lnWanted = !getenv("LOCALFOLD_LN_EMIT") || atoi(getenv("LOCALFOLD_LN_EMIT")) != 0;
-  static const bool dual = !getenv("LOCALFOLD_GATED_DUAL") || atoi(getenv("LOCALFOLD_GATED_DUAL")) != 0;
   auto a16 = [](const void* p) { return ((uint64_t)p & 15) == 0; };
   // (at in <= 128: at ESMFold2's 256 the two accumulators' registers cost more than the round trip saves - 417 against
   // 404 ms a trunk pass)
-  if (dual && tensorWanted() && (out == 64 || out % 128 == 0) && in % 8 == 0 && in <= 512 &&
+  if (tensorWanted() && (out == 64 || out % 128 == 0) && in % 8 == 0 && in <= 512 &&
       a16(pair) && a16(biasG) && a16(biasV) && rows < ((size_t)1 << 31)) {
     const int tm = out == 256 ? 16 : 64, tn = out == 256 ? 256 : out == 64 ? 64 : 128;
     GemmArgs a{};
@@ -1166,7 +931,7 @@ static bool gatedAddDual(const half* Xg, const half* Wg, const half* Xv, const h
     a.m = out; a.n = (int)rows; a.k = in; a.lda = out; a.ldb = in; a.ldc = a.ldd = out;
     a.alpha = 1.f; a.epilogue = biasG ? 4 : 0; a.bias = (uint64_t)biasG;
     a.aux = (uint64_t)Xv; a.ldaux = in; a.aux2 = (uint64_t)Wv; a.aux3 = (uint64_t)biasV;
-    const bool ln = lnOut && lnWanted && (out == tn || out == 384 || out == 512) && a16(lnOut) && a16(lnScale) && a16(lnOffset);
+    const bool ln = lnOut && (out == tn || out == 384 || out == 512) && a16(lnOut) && a16(lnScale) && a16(lnOffset);
     if (ln) { a.lnOut = (uint64_t)lnOut; a.lnScale = (uint64_t)lnScale; a.lnOffset = (uint64_t)lnOffset; a.lnEps = lnEps; }
     ++D().stats.gemms;
     std::string tile = std::to_string(tm) + "x" + std::to_string(tn) + (ln ? "" : "_nln");
@@ -1177,10 +942,10 @@ static bool gatedAddDual(const half* Xg, const half* Wg, const half* Xv, const h
                      label ? label : "gated add, dual");
     return ln;
   }
-  if (dual && !tensorWanted() && out % 64 == 0 && in % 16 == 0 && in <= 512 &&
+  if (!tensorWanted() && out % 64 == 0 && in % 16 == 0 && in <= 512 &&
       a16(pair) && a16(biasG) && a16(biasV) && rows < ((size_t)1 << 31)) {
     // (the next LayerNorm at 64 and 128 wide; past that the caller's own - lf_gemm_dual's tile is 32 x 128 at most)
-    const bool ln = lnOut && lnWanted && (out == 64 || out == 128) && a16(lnOut) && a16(lnScale) && a16(lnOffset);
+    const bool ln = lnOut && (out == 64 || out == 128) && a16(lnOut) && a16(lnScale) && a16(lnOffset);
     const int tr = 32, tc = (ln && out == 128) ? 128 : 64;
     const int sgr = tc == 128 ? 1 : 2, sgc = tc == 128 ? 4 : 2;
     GemmArgs a{};
@@ -1220,8 +985,7 @@ bool gemmGateResidual(const half* X, const half* W, float* act, size_t prows, si
                       half* lnOut2, const float* lnScale2, const float* lnOffset2, bool chained, bool* lnEmitted,
                       const float* rowMask, half* out3) {
   if (lnEmitted) *lnEmitted = false;
-  static const bool on = !getenv("LOCALFOLD_GATE_RES") || atoi(getenv("LOCALFOLD_GATE_RES")) != 0;
-  if (!on || !gemmExtendedEpilogues() || prows < 1 || out % 4 || ld % 4 || ((uint64_t)act & 15) || ((uint64_t)gate & 15) || (out3 && ((uint64_t)out3 & 15)))
+  if (!gemmExtendedEpilogues() || prows < 1 || out % 4 || ld % 4 || ((uint64_t)act & 15) || ((uint64_t)gate & 15) || (out3 && ((uint64_t)out3 & 15)))
     return false;
   GemmArgs a{};
   a.A = (uint64_t)W; a.B = (uint64_t)X; a.C = a.D = (uint64_t)act;
@@ -1262,9 +1026,8 @@ bool gemmMulH(const half* X, const half* W, half* Y, size_t rows, int in, int ou
   return true;
 }
 bool gemmOpmPermuted(const half* lt, int ldl, const half* rt, int ldr, half* X, int bi, int L, int O, int S, float alpha) {
-  static const bool on = !getenv("LOCALFOLD_OPM_PERMUTED") || atoi(getenv("LOCALFOLD_OPM_PERMUTED")) != 0;
   const int rows = bi * O, cols = L * O;
-  if (!on || !gemmExtendedEpilogues() || O % 4 || rows < 1 || cols % 4 || ((uint64_t)X & 15)) return false;
+  if (!gemmExtendedEpilogues() || O % 4 || rows < 1 || cols % 4 || ((uint64_t)X & 15)) return false;
   GemmArgs a{};
   a.A = (uint64_t)rt; a.B = (uint64_t)lt; a.C = a.D = (uint64_t)X;
   a.m = cols; a.n = rows; a.k = S; a.lda = ldr; a.ldb = ldl; a.ldc = a.ldd = cols;
@@ -1275,8 +1038,7 @@ bool gemmOpmPermuted(const half* lt, int ldl, const half* rt, int ldr, half* X, 
 static bool opmOut(const half* X, const half* W, void* pair, DT tp, const float* bias, const float* norm, size_t rows, int in, int out,
                    float alpha, half* lnOut, const float* lnScale, const float* lnOffset, float lnEps,
                    half* lnOut2, const float* lnScale2, const float* lnOffset2, bool after, int opmC) {
-  static const bool on = !getenv("LOCALFOLD_OPM_ADD") || atoi(getenv("LOCALFOLD_OPM_ADD")) != 0;
-  if (!on || !gemmExtendedEpilogues() || rows < 1 || opmC < 128 || opmC % 128 || out % opmC || ((uint64_t)pair & 15) || ((uint64_t)bias & 15)) return false;
+  if (!gemmExtendedEpilogues() || rows < 1 || opmC < 128 || opmC % 128 || out % opmC || ((uint64_t)pair & 15) || ((uint64_t)bias & 15)) return false;
   GemmArgs a{};
   a.A = (uint64_t)W; a.B = (uint64_t)X; a.C = a.D = (uint64_t)pair;
   a.m = out; a.n = (int)rows; a.k = in; a.lda = out; a.ldb = in; a.ldc = a.ldd = out;
@@ -1288,7 +1050,7 @@ static bool opmOut(const half* X, const half* W, void* pair, DT tp, const float*
   }
   bool emitted = gemmRun(F16, F16, tp, a, 1, false, true, "opm output, normalised add");
   // 🔴 ONCE THE ADD HAS RUN, TRUE: the callers read false as "nothing run" (core.h) and add the output again with their
-  // own GEMM - which they did wherever the epilogue declined the LayerNorm (LOCALFOLD_GEMM_TILE, an unaligned lnOut).
+  // own GEMM - which they did wherever the epilogue declined the LayerNorm (an unaligned lnOut).
   // So the declined norm is run here, over the rows just added, opmC channels each
   if (lnOut && !emitted) {
     const size_t nr = rows * (size_t)(out / opmC);
@@ -1338,18 +1100,13 @@ bool gemmTensorOps() { return tensorWanted(); }
 // dynamically - Apple9 and later, the M3 on. On Apple8 (the M2) the extended instance spills: a plain 1024 x 66816 x 256
 // product is 21.8 ms in it against 12.6 in the plain one, and AF2 at 261 residues and 1536 rows took 26.4 s a pass with
 // the OPM's two fused against 15.5 with the separate permute and add they replace (17.4 before any of this). Everywhere
-// else they keep what the M5 measured. LOCALFOLD_LF_GEMM_EXT=0/1 forces either arm.
+// else they keep what the M5 measured.
 bool gemmExtendedEpilogues() {
   if (tensorWanted()) return true;
-  static const int forced = getenv("LOCALFOLD_LF_GEMM_EXT") ? atoi(getenv("LOCALFOLD_LF_GEMM_EXT")) : -1;
-  if (forced >= 0) return forced != 0;
   static const bool dynamicRegisters = [D().dev supportsFamily:(MTLGPUFamily)1009];   // (Apple9, by value: SDK 13 has no name)
   return dynamicRegisters;
 }
-bool triQuartersApply(int C) {
-  static const bool reg = !getenv("LOCALFOLD_TRI_REG") || atoi(getenv("LOCALFOLD_TRI_REG")) != 0;
-  return reg && C % 32 == 0 && tensorWanted();
-}
+bool triQuartersApply(int C) { return C % 32 == 0 && tensorWanted(); }
 void triQuarters(const half* W8, half* out, const float* bias8, float* outBias, int C, int in) {
   const int K = in > 0 ? in : C;
   run1d("lf_tri_quarters", (size_t)K * 4 * C, TriQuartersArgs{W8, out, bias8, bias8 ? outBias : nullptr, (uint64_t)K, (uint)C, 0});
@@ -1371,8 +1128,7 @@ void gemmTriGate(const half* X, const half* W, const float* mask, half* outA, ha
   g.tgR0 = (int64_t)r0; g.tgPairs = (int64_t)pairs; g.tgN = n; g.tgNp = np; g.tgC = C;
   if (bias) { g.bias = (uint64_t)bias; g.epilogue |= 4; }
   // on the matrix units the weight in quarters (lf_tri_quarters, every call into one buffer - 0.01 ms, and no cache
-  // keyed by an address a later model's weights may reuse) and the gate in registers (epilogue 512): no staging tile.
-  // LOCALFOLD_TRI_REG=0 the control
+  // keyed by an address a later model's weights may reuse) and the gate in registers (epilogue 512): no staging tile
   if (quartered) {
     if (!triQuartersApply(C)) die("gemmTriGate: a quartered weight off the matrix units");
     g.epilogue |= 512;
@@ -1389,14 +1145,14 @@ void gemmTriGate(const half* X, const half* W, const float* mask, half* outA, ha
 }
 
 // ---------------------------------------------------------------- attention
-// The matrix units' kernels (gemm_tensor.metal) where they win: lf_attention_tensor3 (v3: the online softmax in
-// registers, no threadgroup memory) from 48 keys; lf_attention_tensor (v1) where there is a q bias, from 168 keys.
-// Measured on an M5 (8-core GPU), interleaved, H 4 x n rows, lf_attention / v2 / v3 ms:
+// The matrix units' kernel (gemm_tensor.metal's lf_attention_tensor3: the online softmax in registers, no threadgroup
+// memory) from 48 keys. Measured on an M5 (8-core GPU), interleaved, H 4 x n rows, lf_attention / v2 / v3 ms:
 // n 255 D 32 3.86 / 1.87 / 1.63, D 64 6.83 / 3.15 / 2.90, D 16 2.50 / 1.69 / 1.61; n 384 D 32 x 128 rows 4.31 / 1.93
 // / 1.58; n 128 D 32 0.53 / 0.30 / 0.26; n 64 D 32 0.093 / 0.077 / 0.074; n 48 D 32 0.227 / 0.216 / 0.118; but n 32
 // D 32 0.032 / 0.038 / 0.035 - lf_attention's registers below 48. (v1 against those: n 255 D 32 3.06, n 128 0.47.)
+// v1 and v2 - and the LOCALFOLD_ATTN_TENSOR, _V2, _TILE, _WIDE and _NT switches that reached them or forced a tile -
+// were removed in the knob cleanup; the numbers stay as the reason v3 is the one kept.
 // The key tile 64 unless that leaves the last one half empty or less, and 32 at D 16 (n 255: 1.61 against 1.74)
-static const int ATTN_TENSOR_MIN_N = 168;
 void attention(const Attention& t) {
   if (!t.rows || !t.n) return;
   int W = t.heads * t.D;
@@ -1408,60 +1164,35 @@ void attention(const Attention& t) {
   a.outRowStride = t.outRowStride ? t.outRowStride : (int64_t)t.n * a.outPosStride;
   a.r0 = t.r0; a.n = t.n; a.heads = t.heads; a.biasStride = t.biasStride; a.scale = t.scale;
   a.maskB = t.maskB || t.maskK ? t.maskB : t.n; a.maskK = t.maskB || t.maskK ? t.maskK : 1;
-  a.pad0 = GEMM_EXTRA_EP;      // (an experiment's switch: metal/bench)
-  // LOCALFOLD_ATTN_TENSOR=0 keeps lf_attention, =1 takes a tensor kernel at any length (the bench's arms);
-  // LOCALFOLD_ATTN_V2=0 keeps v1 where v3 would run, =1 v2, =3 v3 at any length; LOCALFOLD_ATTN_TILE=QxK the tile
-  if (D().tensorOps && (t.D == 16 || t.D == 32 || t.D == 48 || t.D == 64)) {
-    const char* e = getenv("LOCALFOLD_ATTN_TENSOR");
-    const char* v2 = getenv("LOCALFOLD_ATTN_V2");
-    // the version: LOCALFOLD_ATTN_V2 unset - v3 from 48 keys (where the tensor kernels are on); 0 - v1; 1 or 2 - v2
-    // (no q bias: v1 there); 3 - v3
-    const int mode = v2 ? atoi(v2) : -1;
-    const bool tensorOn = e ? strcmp(e, "0") != 0 : tensorWanted();
-    int ver = mode < 0 ? (tensorOn && t.n >= 48 ? 3 : 1) : mode == 0 ? 1 : mode < 3 ? 2 : 3;
-    if (ver == 2 && t.qBias) ver = 1;
-    const bool two = ver > 1;
-    const bool on = e ? strcmp(e, "0") != 0 : tensorOn && (two || (t.n >= ATTN_TENSOR_MIN_N && t.D >= 32));
-    if (on) {
-      int TQB = 64, TKT = 32;
-      if (two) { TQB = 16; TKT = (t.n % 64 == 0 || t.n % 64 > 32) && !(ver == 3 && t.D == 16) ? 64 : 32; }   // (v2's first number: queries a simdgroup)
-      // v3 at head width 32: 32 x 32 tiles (128 queries a threadgroup) past 128 keys, where there are threadgroups
-      // enough to fill the GPU. Measured on an M5 (bench attn, the three tiles interleaved, 2026-11-14), 16x64 /
-      // 16x32 / 32x32 ms: n 129 x 4 heads x 129 rows 0.292 / 0.287 / 0.246; 160 x 4 x 160 0.809 / 0.753 / 0.735;
-      // 192 x 4 x 192 0.681 / 0.718 / 0.510; 261 x 4 x 261 1.748 / 1.740 / 1.520; 261 x 8 x 256 3.398 / 3.360 / 3.018;
-      // 300 x 4 x 300 2.226 / 2.268 / 2.086; 512 x 8 x 131 4.314 / 4.483 / 3.965; 1020 x 4 x 64 4.013 / 4.114 / 3.775;
-      // 2000 x 4 x 16 3.960 / 4.172 / 3.673. It loses to 128 keys (100 x 4 x 100 0.121 / 0.123 / 0.141) and is level
-      // or behind under ~800 threadgroups (261 x 4 x 1 0.029 / 0.029 / 0.034; 512 x 8 x 8 0.259 / 0.274 / 0.280;
-      // 261 x 4 x 64, 768 of them, 0.49-0.52 / 0.48-0.49 / 0.50-0.54). 🔴 The rule this replaces priced a ragged n as
-      // padded to 128 queries, which the kernel does not do (a simdgroup past n returns at once), and so refused the
-      // tile at most lengths: AF2's MSA row attention at 261 residues ran 16x32 and 9% slower. LOCALFOLD_ATTN_TILE
-      // overrides; LOCALFOLD_ATTN_WIDE=0 the control
-      static const bool wide32 = !getenv("LOCALFOLD_ATTN_WIDE") || atoi(getenv("LOCALFOLD_ATTN_WIDE")) != 0;
-      if (wide32 && ver == 3 && t.D == 32 && !t.qBias && t.n > 128 &&
-          (long)((t.n + 127) / 128) * (long)t.rows * t.heads >= 1000) { TQB = 32; TKT = 32; }
-      if (const char* tt = getenv("LOCALFOLD_ATTN_TILE")) sscanf(tt, "%dx%d", &TQB, &TKT);
-      // (v3 without a per-element branch where the caller padded its bias with -inf to a whole key tile and has no mask:
-      // Attention::biasPadInf; LOCALFOLD_ATTN_NT=0 the control)
-      static const bool ntWanted = !getenv("LOCALFOLD_ATTN_NT") || atoi(getenv("LOCALFOLD_ATTN_NT")) != 0;
-      const bool nt = ntWanted && ver == 3 && t.bias && t.biasPadInf && !t.mask &&
-                      t.biasStride >= (t.n + TKT - 1) / TKT * TKT;
-      const char* stem = ver == 3 ? (t.qBias ? (nt ? "gemmt_attn3qn_" : "gemmt_attn3q_") : nt ? "gemmt_attn3n_" : "gemmt_attn3_") : ver == 2 ? "gemmt_attn2_" : "gemmt_attn_";
-      const char* fn = ver == 3 ? "lf_attention_tensor3<" : ver == 2 ? "lf_attention_tensor2<" : "lf_attention_tensor<";
-      std::string name = std::string(stem) + std::to_string(t.D) + "_" + std::to_string(TQB) + "x" + std::to_string(TKT);
-      std::string decl = "template [[host_name(\"" + name + "\")]] kernel void " + fn +
-                         std::to_string(t.D) + ", " + std::to_string(TQB) + ", " + std::to_string(TKT) +
-                         (ver == 3 ? (t.qBias ? (nt ? ", true, true" : ", true") : nt ? ", false, true" : ", false") : "") + ">(constant AttnArgs&, uint3, uint, uint, uint);";
-      const int qb = two ? 4 * TQB : TQB;
-      std::string lab = "attention";
-      if (D().profileOn) lab += " v" + std::to_string(ver) + " n " + std::to_string(t.n) + " H " + std::to_string(t.heads) + " D " +
-                                std::to_string(t.D) + " x " + std::to_string(t.rows);
-      dispatchInstance(name, decl, &a, sizeof a, Grid{(uint32_t)((t.n + qb - 1) / qb), (uint32_t)t.rows, (uint32_t)t.heads}, 128, 0,
-                       lab.c_str());
-      return;
-    }
+  if (tensorWanted() && (t.D == 16 || t.D == 32 || t.D == 48 || t.D == 64) && t.n >= 48) {
+    int TQB = 16, TKT = (t.n % 64 == 0 || t.n % 64 > 32) && t.D != 16 ? 64 : 32;   // (TQB: queries a simdgroup)
+    // at head width 32: 32 x 32 tiles (128 queries a threadgroup) past 128 keys, where there are threadgroups
+    // enough to fill the GPU. Measured on an M5 (bench attn, the three tiles interleaved, 2026-11-14), 16x64 /
+    // 16x32 / 32x32 ms: n 129 x 4 heads x 129 rows 0.292 / 0.287 / 0.246; 160 x 4 x 160 0.809 / 0.753 / 0.735;
+    // 192 x 4 x 192 0.681 / 0.718 / 0.510; 261 x 4 x 261 1.748 / 1.740 / 1.520; 261 x 8 x 256 3.398 / 3.360 / 3.018;
+    // 300 x 4 x 300 2.226 / 2.268 / 2.086; 512 x 8 x 131 4.314 / 4.483 / 3.965; 1020 x 4 x 64 4.013 / 4.114 / 3.775;
+    // 2000 x 4 x 16 3.960 / 4.172 / 3.673. It loses to 128 keys (100 x 4 x 100 0.121 / 0.123 / 0.141) and is level
+    // or behind under ~800 threadgroups (261 x 4 x 1 0.029 / 0.029 / 0.034; 512 x 8 x 8 0.259 / 0.274 / 0.280;
+    // 261 x 4 x 64, 768 of them, 0.49-0.52 / 0.48-0.49 / 0.50-0.54). 🔴 The rule this replaces priced a ragged n as
+    // padded to 128 queries, which the kernel does not do (a simdgroup past n returns at once), and so refused the
+    // tile at most lengths: AF2's MSA row attention at 261 residues ran 16x32 and 9% slower
+    if (t.D == 32 && !t.qBias && t.n > 128 && (long)((t.n + 127) / 128) * (long)t.rows * t.heads >= 1000) { TQB = 32; TKT = 32; }
+    // (without a per-element branch where the caller padded its bias with -inf to a whole key tile and has no mask:
+    // Attention::biasPadInf)
+    const bool nt = t.bias && t.biasPadInf && !t.mask && t.biasStride >= (t.n + TKT - 1) / TKT * TKT;
+    const char* stem = t.qBias ? (nt ? "gemmt_attn3qn_" : "gemmt_attn3q_") : nt ? "gemmt_attn3n_" : "gemmt_attn3_";
+    std::string name = std::string(stem) + std::to_string(t.D) + "_" + std::to_string(TQB) + "x" + std::to_string(TKT);
+    std::string decl = "template [[host_name(\"" + name + "\")]] kernel void lf_attention_tensor3<" +
+                       std::to_string(t.D) + ", " + std::to_string(TQB) + ", " + std::to_string(TKT) +
+                       (t.qBias ? (nt ? ", true, true" : ", true") : nt ? ", false, true" : ", false") + ">(constant AttnArgs&, uint3, uint, uint, uint);";
+    std::string lab = "attention";
+    if (D().profileOn) lab += " v3 n " + std::to_string(t.n) + " H " + std::to_string(t.heads) + " D " +
+                              std::to_string(t.D) + " x " + std::to_string(t.rows);
+    dispatchInstance(name, decl, &a, sizeof a, Grid{(uint32_t)((t.n + 4 * TQB - 1) / (4 * TQB)), (uint32_t)t.rows, (uint32_t)t.heads}, 128, 0,
+                     lab.c_str());
+    return;
   }
-  static const bool ntWanted = !getenv("LOCALFOLD_ATTN_NT") || atoi(getenv("LOCALFOLD_ATTN_NT")) != 0;
-  const bool nt = ntWanted && t.bias && t.biasPadInf && !t.mask && (t.biasStride & 1) == 0 &&
+  const bool nt = t.bias && t.biasPadInf && !t.mask && (t.biasStride & 1) == 0 &&
                   t.biasStride >= (t.n + 15) / 16 * 16;
   const char* k = nt ? (t.D == 8 ? "lf_attention_nt_8" : t.D == 16 ? "lf_attention_nt_16" : t.D == 24 ? "lf_attention_nt_24" : t.D == 32 ? "lf_attention_nt_32"
                       : t.D == 48 ? "lf_attention_nt_48" : t.D == 64 ? "lf_attention_nt_64" : nullptr)
@@ -1485,8 +1216,7 @@ static void layerNormRun(const float* x, const half* xh, float* y, half* yh, siz
   size_t sgs = rows <= 256 ? 2 : 8, groups = (rows + sgs - 1) / sgs;
   Grid g = groups <= 65535 ? Grid{(uint32_t)groups, 1, 1} : Grid{65535, (uint32_t)((groups + 65534) / 65535), 1};
   int v = (C / 4 + 31) / 32;
-  const bool wide = getenv("LOCALFOLD_LN_WIDE") != nullptr;     // (the control: every row in the widest kernel)
-  const char* k = C % 4 || C > 1536 ? "lf_layernorm" : wide || v > 9 ? "lf_layernorm4_12" : v > 8 ? "lf_layernorm4_9"
+  const char* k = C % 4 || C > 1536 ? "lf_layernorm" : v > 9 ? "lf_layernorm4_12" : v > 8 ? "lf_layernorm4_9"
                 : v > 6 ? "lf_layernorm4_8" : v > 4 ? "lf_layernorm4_6" : v > 3 ? "lf_layernorm4_4"
                 : v > 2 ? "lf_layernorm4_3" : v > 1 ? "lf_layernorm4_2" : "lf_layernorm4_1";
   dispatch(k, &a, sizeof a, g, (int)(sgs * 32), 0, "layernorm");
@@ -1513,7 +1243,7 @@ void layerNormDual(const half* x, half* y1, const float* s1, const float* o1, ha
 }
 void centerNorm(const float* prod, half* out, int L, int Lp, int C, const float* scale, const float* offset) {
   size_t P = (size_t)L * L;
-  run(C % 8 || C > 256 ? "lf_center_norm_wide" : C > 128 || getenv("LOCALFOLD_LN_WIDE") ? "lf_center_norm_32" : "lf_center_norm_16", grid1d((P + 31) / 32, 1), 256,
+  run(C % 8 || C > 256 ? "lf_center_norm_wide" : C > 128 ? "lf_center_norm_32" : "lf_center_norm_16", grid1d((P + 31) / 32, 1), 256,
       CenterNormArgs{prod, out, P, (uint)C, (uint)L, (uint)Lp, 0, scale, offset, nullptr, 1e-5f, 0});
 }
 void centerNorm(const half* prod, float prodScale, half* out, int L, int Lp, int C, const float* scale, const float* offset) {
@@ -1525,10 +1255,8 @@ void centerNorm(const half* prod, float prodScale, half* out, int L, int Lp, int
 }
 // (a block of a quarter of the channels: the room ahead of the planes is a quarter of them, and the contraction four
 // batched GEMMs where it was one - the same products, each channel's its own)
-// (LOCALFOLD_TRI_BLOCKS: the number of blocks, 1 the control - one GEMM, the planes' room ahead of them all of them)
 static int triBlock(int C, int Lp) {
-  static const int env = getenv("LOCALFOLD_TRI_BLOCKS") ? std::max(1, atoi(getenv("LOCALFOLD_TRI_BLOCKS"))) : 0;
-  const int blocks = env ? env : ((size_t)C * Lp * Lp * 2 <= (32 << 20) ? 1 : 4);
+  const int blocks = (size_t)C * Lp * Lp * 2 <= (32 << 20) ? 1 : 4;
   return (C + blocks - 1) / blocks;
 }
 // (`batched`: on the matrix units, 128 rows a block where the budget holds them and the last block the remainder -
@@ -1537,16 +1265,13 @@ static int triBlock(int C, int Lp) {
 // of 5CAJ's alignment, even split against 128, five pairs: 3720-3732 ms -> 3686-3691; by the profile's q|k|v|g +
 // attention the even split 797 ms, 64 rows 1120, 96 860, 128 761, 192 850. 🔴 lf_gemm keeps the even split: on an M2
 // the profile preferred 64 rows by 230 ms (3653-3702 -> 3428-3454) and the unprofiled pass was level (15.30 s both
-// ways, the same bytes) - the per-dispatch profile's gain, not the pass's. LOCALFOLD_QKVG_ALIGN=0 the control, the
-// even split; =N that block on either path)
+// ways, the same bytes) - the per-dispatch profile's gain, not the pass's)
 int qkvgBlockRows(size_t perRow, int rows, bool batched) {
   const int block = batched && tensorWanted() ? 128 : 1;
-  static const size_t budget = (getenv("LOCALFOLD_QKVG_MB") ? (size_t)atol(getenv("LOCALFOLD_QKVG_MB")) : 256) << 20;
-  if (!budget || !perRow || (size_t)rows * perRow <= budget) return std::max(rows, 1);
+  const size_t budget = (size_t)256 << 20;
+  if (!perRow || (size_t)rows * perRow <= budget) return std::max(rows, 1);
   const int most = (int)std::max<size_t>(1, budget / perRow), blocks = (rows + most - 1) / most;
-  static const int forced = getenv("LOCALFOLD_QKVG_ALIGN") ? atoi(getenv("LOCALFOLD_QKVG_ALIGN")) : -1;
-  if (forced > 1 && batched) return std::min(forced, most);
-  if (forced != 0 && block > 1 && most >= block) return block;
+  if (block > 1 && most >= block) return block;
   return (rows + blocks - 1) / blocks;
 }
 size_t triBytes(int C, int Lp) {
@@ -1588,30 +1313,19 @@ void add(float* y, const float* x, size_t n, float a) { run1d("lf_add", (n + 3) 
 void addBias(float* y, const float* b, size_t rows, int C, int act) { run1d("lf_add_bias", rows * C, BiasArgs{y, b, rows, C, act}); }
 
 // ---------------------------------------------------------------- profiling
-bool profiling() { const char* e = getenv("LOCALFOLD_PROFILE"); return e && atoi(e); }
+void setProfiling(bool on) { D().profiling = on; }
+bool profiling() { return D().profiling; }
 bool matrixUnits() { return tensorWanted(); }
 void profileStart() {
   Device& d = D();
-  if (!profiling()) return;
-  // 🔴 REFUSED TOGETHER, because they measure the same thing two ways and one corrupts the other: a
-  // duplicate is encoded into the SAME command buffer the profile attributes wholly to one label, so a
-  // profiled duplicated run reports that label at (1 + dupN)x its real GPU time with nothing to say so.
-  // main.mm reads the two as an INDEPENDENT cross-check, which is only true run separately.
-  if (const char* dup = getenv("LOCALFOLD_DUP"))
-    if (*dup)
-      die("LOCALFOLD_PROFILE and LOCALFOLD_DUP measure the same thing two ways and corrupt each other (a "
-          "duplicate lands in the command buffer the profile attributes to one label) - run them separately");
+  if (!d.profiling) return;
   d.sync(); d.profiled.clear(); d.profileOn = true;
 }
-// The triangle's contraction stored in half, scaled by 2^-10, where the matrix units run (LOCALFOLD_HALF_PROD=0 the
-// control): its float product is the largest tensor a pair update writes and the centre LayerNorm's whole read. The
+// The triangle's contraction stored in half, scaled by 2^-10, where the matrix units run: its float product is the largest tensor a pair update writes and the centre LayerNorm's whole read. The
 // product is not half-sized - seen per update at rms 4 to 97,000 and peaks of 2.5e6 (IntelliFold-2, 5CAJ; it grows
 // with the length) - but its norm is scale-free: 2^-10 keeps the smallest rms at 0.004, in half's full precision, and
 // the peak 27x under half's 65504 (a GEMM's saturating store past it)
-float halfProductScale() {
-  static const bool wanted = !getenv("LOCALFOLD_HALF_PROD") || atoi(getenv("LOCALFOLD_HALF_PROD")) != 0;
-  return wanted ? 1.f / 1024.f : 0.f;
-}
+float halfProductScale() { return 1.f / 1024.f; }
 void profileReport(const char* stage, int top) {
   Device& d = D();
   if (!d.profileOn) return;
@@ -1633,14 +1347,15 @@ void profileReport(const char* stage, int top) {
 size_t workingSetBytes() { return (size_t)D().dev.recommendedMaxWorkingSetSize; }
 bool foldFits(const char* port, double peakBytes) {
   const double limit = (double)workingSetBytes();
-  if (getenv("LOCALFOLD_PEAK")) fprintf(stderr, "metal: %s fit check: estimated peak %.2f GB of %.2f GB\n", port, peakBytes / 1e9, limit / 1e9);
-  if (peakBytes <= limit || getenv("LOCALFOLD_NO_FOLD_FITS")) return true;
+  if (D().peakTrace) fprintf(stderr, "metal: %s fit check: estimated peak %.2f GB of %.2f GB\n", port, peakBytes / 1e9, limit / 1e9);
+  if (peakBytes <= limit) return true;
   fprintf(stderr, "localfold-metal: %s: this fold needs about %.1f GB of GPU memory at its peak, past the %.1f GB this Mac's "
-          "GPU can keep resident - fold fewer tokens or a shallower alignment (LOCALFOLD_NO_FOLD_FITS=1 folds anyway: it "
-          "pages, many times slower)\n", port, peakBytes / 1e9, limit / 1e9);
+          "GPU can keep resident - fold fewer tokens or a shallower alignment\n", port, peakBytes / 1e9, limit / 1e9);
   fflush(stderr);
   return false;
 }
+void setMemoryReport(bool on) { D().peakTrace = on; }
+bool memoryReport() { return D().peakTrace; }
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void printStats() {
   Device& d = D(); auto& s = d.stats;

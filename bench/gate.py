@@ -1,4 +1,4 @@
-"""The Metal GEMM speed gate: cf-bench's plain and extended-epilogue arms, held to this chip's own times.
+"""The Metal GEMM speed gate: cf-bench's plain and extended-epilogue GEMMs as shipped, held to this chip's own times.
 
     python3 metal/bench/gate.py [--write] [--bench=<another build's cf-bench>]
 
@@ -8,8 +8,11 @@ dynamic registers never felt them (docs/M2-TO-M5.md). This gate is the bench tho
 that showed them, recorded per chip: it fails at 1.3x its baseline, and only on a chip that regressed - so an lf_gemm
 change wants a run on an M1/M2 (static registers) as well as on the chip that wrote it.
 
-The bench's EP arms are lf_gemm on every chip (the M1-M4's path, the M5's control; the matrix units are its own arm).
-Each shape three times, the best of the three medians kept (a drifting clock moves the slow runs, not the fast one).
+The arms are what a port runs: `plain` is lf_gemm on the M1-M4 and the matrix units' GEMM on an M5; `ext` (an
+extended epilogue) is lf_gemm's extended instance on the M3/M4, the matrix units' on an M5, and not taken on the M1/M2,
+whose extended epilogues are off. (Until the knob cleanup the bench forced lf_gemm on an M5 through
+LOCALFOLD_GEMM_TENSOR=0 and the extended instance on every chip through an EP bit; it measures what ships now, so the
+M5's baseline was re-recorded and the M2's keeps only its plain shapes.) Each shape three times, the best of the three medians kept (a drifting clock moves the slow runs, not the fast one).
 Baselines: metal/bench/bench-baseline.<chip>-<GPU cores>c.json - speed differs between an M5 and an M5 Pro, so unlike
 the answer gates a chip without its own file is not held to anyone's: it prints NEW, and --write records it.
 """
@@ -27,7 +30,7 @@ from gate_baseline import chip  # noqa: E402
 BENCH = os.path.join(REPO, "cf-bench")
 LIMIT = 1.3
 # (out, rows, in, arms): the M2's regression shape (whole 64-row tiles), the same with partial tiles, and a small one
-SHAPES = [(1024, 66816, 256, "0,64"), (1024, 66850, 256, "0"), (1024, 1024, 256, "0,64")]
+SHAPES = [(1024, 66816, 256, "plain,ext"), (1024, 66850, 256, "plain"), (1024, 1024, 256, "plain,ext")]
 
 
 def gpu_cores():
@@ -43,11 +46,9 @@ def times(bench, shape):
         p = subprocess.run([bench, str(out), str(rows), str(k), arms, "hhh", "7"], capture_output=True, text=True)
         if p.returncode:
             sys.exit(f"cf-bench {out} {rows} {k} {arms} failed:\n{p.stderr}")
-        for arm, ms, wrong in re.findall(r"EP\+(\d+)\s+([\d.]+) ms.*?(WRONG)?$", p.stdout, re.M):
-            if wrong:
-                sys.exit(f"cf-bench {out} {rows} {k}: arm {arm} WRONG against arm 0\n{p.stdout}")
+        for arm, ms in re.findall(r"^\s+(\w+)\s+([\d.]+) ms", p.stdout, re.M):
             best[arm] = min(best.get(arm, float("inf")), float(ms))
-    return {f"{out}x{rows}x{k} EP+{arm}": ms for arm, ms in best.items()}
+    return {f"{out}x{rows}x{k} {arm}": ms for arm, ms in best.items()}
 
 
 def main():

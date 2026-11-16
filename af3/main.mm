@@ -400,7 +400,8 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--score-pdb=", 12)) return scorePdbMain(a + 12);
     else if (!strncmp(a, "--wait-input", 12)) waitInput = true;
     else if (!strcmp(a, "--detach-output")) detach = true;
-    else if (!strcmp(a, "--profile")) setenv("LOCALFOLD_PROFILE", "1", 1);
+    else if (!strcmp(a, "--profile")) setProfiling(true);
+    else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (!strcmp(a, "--fast") || !strcmp(a, "--fold")) {}
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
@@ -458,13 +459,12 @@ int foldMain(int argc, char** argv) {
     return 0;
   }
   int code = foldInput(argv[1], o);
-  if (getenv("LOCALFOLD_METAL_STATS") || getenv("LOCALFOLD_PEAK")) printStats();
+  if (memoryReport()) printStats();
   if (detach) { printf("af3: done\n"); fflush(stdout); fflush(stderr); fclose(stdout); }
   return code;
 }
 
 int main(int argc, char** argv) {
-  if (getenv("LOCALFOLD_METAL_SPECS_NAME")) { printf("%s\n", specsName("af3").c_str()); return 0; }
   if (argc < 2 || !strncmp(argv[1], "--", 2) || !strcmp(argv[1], "-h")) return lf::standalone::main("af3", argc, argv, foldMain);
   return foldMain(argc, argv);
 }

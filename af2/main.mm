@@ -170,7 +170,7 @@ int foldInput(const std::string& dir, const std::string& out, int recycles) {
     // the last pass's structure module and heads given back (the recycled state is copied out of them): kept, their
     // slots stayed grown to their sizes and the next evoformer's buffers landed in them - 1044 residues 3.31 -> 2.76 GB
     size_t mn = (size_t)(t.N + t.T) * L * 256, en = (size_t)std::max(t.E, 1) * L * 64;
-    const bool reclaim = (mn + pairs * 128 + en) * 4 >= (64u << 20) || getenv("LOCALFOLD_PEAK") || getenv("LOCALFOLD_SCRIBBLE");
+    const bool reclaim = (mn + pairs * 128 + en) * 4 >= (64u << 20) || memoryReport();
     if (pass > 0 && reclaim) releaseScratch({"sm.", "head."});
     embed(t, pass, prevRow, prevPos);
     if (multimer) templateEmbedding(t.pair, t.pairMask, L);
@@ -443,12 +443,13 @@ int foldMain(int argc, char** argv) {
     else if (!strcmp(a, "--detach-output")) DETACH = true;
     else if (!strcmp(a, "--raw-confidences")) RAW_CONF = true;
     else if (!strcmp(a, "--profile")) profile = true;
+    else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (!strcmp(a, "--fast") || !strncmp(a, "--warm=", 7)) {}
     else if (!strncmp(a, "--weights=", 10)) die("--weights (DeepMind's float32 export) is not read here: --bundle");
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
   if (bundleDir.empty()) { fprintf(stderr, "--bundle=<dir> [--delta=<dir>]\n"); return 1; }
-  if (profile) setenv("LOCALFOLD_PROFILE", "1", 1);
+  if (profile) setProfiling(true);
   double tStart = now();
   setSource("af2", PORT_SOURCE);
   {   // the page's bundle read as published, through the weight walk (cuda/featurise/af2_weights.h)
@@ -512,7 +513,7 @@ int foldMain(int argc, char** argv) {
   M.loadInput(argv[1]);
   printf("loaded in %.2f s\n", now() - tStart);
   int rc = foldInput(argv[1], out, recycles);
-  if (getenv("LOCALFOLD_METAL_STATS") || getenv("LOCALFOLD_PEAK")) printStats();
+  if (memoryReport()) printStats();
   if (DETACH && rc == 0) { printf("af2: done\n"); fflush(stdout); fflush(stderr); fclose(stdout); }
   fflush(stdout);
   exit(rc);
@@ -520,7 +521,6 @@ int foldMain(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (getenv("LOCALFOLD_METAL_SPECS_NAME")) { printf("%s\n", specsName("af2").c_str()); return 0; }
   if (argc < 2 || !strncmp(argv[1], "--", 2) || !strcmp(argv[1], "-h")) return lf::standalone::main("af2", argc, argv, foldMain);
   return foldMain(argc, argv);
 }

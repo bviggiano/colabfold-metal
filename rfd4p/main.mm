@@ -620,6 +620,8 @@ int main(int argc, char** argv) {
       featuriserArgs.push_back(a);
     else if (!strcmp(a, "--f16") || !strcmp(a, "--fast")) HALF = true;   // (--fast: cuda/rfd4p's flag, this port's default)
     else if (!strcmp(a, "--f32")) HALF = false;
+    else if (!strcmp(a, "--profile")) setProfiling(true);   // (one sampler step, every labelled dispatch timed)
+    else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (a[0] != '-') input = a;
     else die("unknown flag %s", a);
   }
@@ -1107,7 +1109,7 @@ int main(int argc, char** argv) {
 
   // the other three ports print this and rfd4p did not, so it was the one port that could not report its
   // own peak - which is what a per-design leak shows up in
-  if (getenv("LOCALFOLD_METAL_STATS") || getenv("LOCALFOLD_PEAK")) printStats();
+  if (memoryReport()) printStats();
 
   if (!oracle.empty() || !genDir.empty()) {
     if (FAILED) printf("FAILED (%.2f s)\n", now() - t0);

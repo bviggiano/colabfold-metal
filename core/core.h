@@ -74,12 +74,9 @@ template <class A> void run1d(const char* kernel, size_t n, const A& a) {
 // a template instance: `decl` explicitly instantiates it under `name`; source = the core's GEMM source by default
 void dispatchInstance(const std::string& name, const std::string& decl, const void* args, size_t argBytes, Grid groups,
                       uint32_t threads, size_t smem = 0, const char* label = nullptr);
-// LF_GPUBUSY: the GPU-busy and kernel time of every committed command buffer, summed, with batching left ON
-void gpuBusyReport(const char* what, int over = 0, const char* unit = "step");
-void gpuBusyReset();                        // (the spans are global; a per-design report must clear them)
 void precompile();                          // the instances a previous run used, compiled now in parallel
 // the name of the list of GEMM instances a port's folds use (~/.cache/localfold/metal/<name>; a wheel ships one beside
-// the binaries, in metal-specs/): LOCALFOLD_METAL_SPECS_NAME=1 cf-<port> prints it
+// the binaries, in metal-specs/)
 std::string specsName(const char* port);
 
 // ---------------------------------------------------------------- GEMM
@@ -113,7 +110,6 @@ bool gemm(const Gemm& g);
 // product's vector epilogue, Y float, the gate's rows `ldg` apart. On the matrix units, rows > 128 and everything
 // 4-aligned only: false, nothing run - the caller's product and add
 bool gemmGatedRows(const Gemm& g, const float* gate, int ldg, const int* map);
-extern int GEMM_EXTRA_EP;     // (an arm: bits ORed into every GEMM instance's EP - metal/bench)
 // shorthands: f32 or f16 X, a weight, Y f32 or f16
 inline void gemm(const float* X, const half* W, float* Y, size_t rows, int in, int out, float beta = 0.f) {
   Gemm g{}; g.X = X; g.tx = F32; g.W = W; g.tw = F16; g.Y = Y; g.ty = F32; g.rows = rows; g.in = in; g.out = out;
@@ -138,7 +134,8 @@ bool gemmGatedAdd(const half* X, const half* W, const half* aux, float* pair, si
                   const float* bias = nullptr, half* lnOut = nullptr, const float* lnScale = nullptr,
                   const float* lnOffset = nullptr, float lnEps = 1e-5f);
 // the triangle's tail in one pass: pair += (Xv Wv + biasV, rounded to half) sigmoid(Xg Wg + biasG) - on the matrix
-// units one kernel, the value never written; elsewhere (or LOCALFOLD_GATED_DUAL=0) Xv Wv into vTmp, then gemmGatedAdd
+// units one kernel, the value never written; elsewhere (where the fused kernels do not take the shape) Xv Wv into vTmp,
+// then gemmGatedAdd
 // lnOut: where the fused kernel runs and out is 128, it also writes LayerNorm(the updated pair) (lnScale, lnOffset) to lnOut
 // in half - the next update's input - and returns true (false: the caller's LayerNorm still to run)
 bool gemmGatedAddDual(const half* Xg, const half* Wg, const half* Xv, const half* Wv, float* pair, size_t rows, int in,
@@ -153,10 +150,10 @@ bool gemmGatedAddDual(const half* Xg, const half* Wg, const half* Xv, const half
                       half* lnOut = nullptr, const float* lnScale = nullptr, const float* lnOffset = nullptr, float lnEps = 1e-5f);
 // the outer product's block P[(i, c)][(j, e)] = sum_s l[s][i0 + i][c] r[s][j][e] (lt, rt transposed: [S][L * O] with
 // leading dimensions ldl, ldr), stored permuted into X [(i, j)][(c, e)] by the epilogue - on the matrix units only
-// (false: nothing run, the caller's GEMM and permute; LOCALFOLD_OPM_PERMUTED=0 the control)
+// (false: nothing run, the caller's GEMM and permute)
 // act[r][o] += (alpha X W)[r][o] sigmoid(gate[(r mod period) ld + o]) for r < rows - AF3's diffusion transformer's gated
 // residual, in the product's epilogue on the matrix units (the product over prows >= rows, padded; false: not run, the
-// caller's product and residual still to do). LOCALFOLD_GATE_RES=0 the control
+// caller's product and residual still to do)
 bool gemmGateResidual(const half* X, const half* W, float* act, size_t prows, size_t rows, int in, int out,
                       const float* gate, int ld, size_t period, float alpha, const char* label = nullptr,
                       bool preSigmoid = false, half* lnOut = nullptr, const float* lnScale = nullptr,
@@ -245,7 +242,7 @@ size_t triBytes(int C, int Lp);
 half* triPlanes(void* big, int L, int C, int Lp);
 struct TriMid { half* cn; half* outH; };
 // an attention's q|k|v|g built a block of batch rows at a time: the rows a block (of `rows`, each perRow bytes) that
-// keeps it to 256 MB, the blocks balanced (LOCALFOLD_QKVG_MB: the budget, 0 - one block, the control)
+// keeps it to 256 MB, the blocks balanced (on the matrix units, batched: 128 rows a block)
 int qkvgBlockRows(size_t perRow, int rows, bool batched = false);
 TriMid triContract(void* big, int L, int C, bool outgoing, float alpha, const float* scale, const float* offset, half* spare,
                    const char* label);
@@ -254,10 +251,12 @@ void toFloat(const half* x, float* y, size_t n);
 void add(float* y, const float* x, size_t n, float a = 1.f);      // y += a x
 void addBias(float* y, const float* b, size_t rows, int C, int act = 0);   // act: 1 relu, 2 gelu
 
-// ---------------------------------------------------------------- profiling (LOCALFOLD_PROFILE=1)
-// every labelled dispatch its own command buffer, its GPU time summed by label: an upper bound, for proportions
+// ---------------------------------------------------------------- profiling (a port's --profile)
+// every labelled dispatch its own command buffer, its GPU time summed by label: an upper bound, for proportions.
+// setProfiling(true) arms it; profileStart and profileReport then bracket the stage measured (each a no-op unarmed)
+void setProfiling(bool on);
 bool profiling();
-bool matrixUnits();      // the matrix units' kernels run here (an Apple10 GPU on macOS 26; LOCALFOLD_GEMM_TENSOR=0 not)
+bool matrixUnits();      // the matrix units' kernels run here (an Apple10 GPU on macOS 26)
 float halfProductScale();   // the triangle product's scale in half (core.mm), 0 where it stays float
 void profileStart();
 void profileReport(const char* stage, int top = 20);
@@ -266,12 +265,19 @@ void profileReport(const char* stage, int top = 20);
 // A fold is refused up front when its estimated peak passes what this GPU can keep resident (MTLDevice's
 // recommendedMaxWorkingSetSize: 12.7 GB on a 16 GB M5): past it unified memory pages and the fold runs many times slower
 // rather than failing. A port estimates its peak from the bytes held once its input is loaded and its shapes (factors
-// measured by folding: metal/README.md). LOCALFOLD_NO_FOLD_FITS=1 folds anyway; LOCALFOLD_PEAK=1 prints the estimate.
+// measured by folding: metal/README.md). Under the memory report (below) it prints the estimate.
 // false: the refusal said on stderr, the caller returns its error (a --serve process stays up for the next job)
 size_t workingSetBytes();
 bool foldFits(const char* port, double peakBytes);
 
+// ---------------------------------------------------------------- the memory report (a port's --mem)
+// setMemoryReport(true): each stage's peak (the bytes held, the allocation that set it and the largest scratch beside
+// it) on stderr where releaseScratch ends the stage, the fit check's estimate, and the whole fold's peak in printStats.
+// It changes no fold; a port may also reclaim more eagerly under it, so the peaks it reports are the fold's own
+void setMemoryReport(bool on);
+bool memoryReport();
+
 // ---------------------------------------------------------------- the clock
 double now();                               // seconds, monotonic
-void printStats();                          // LOCALFOLD_METAL_STATS: where the host's time went
+void printStats();                          // where the host's time went (and, under the memory report, the peak)
 }  // namespace mt

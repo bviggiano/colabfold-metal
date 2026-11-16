@@ -249,7 +249,6 @@ bool samplerRefused(const Opts& o) {
 int foldMain(int argc, char** argv);
 
 int main(int argc, char** argv) {
-  if (getenv("LOCALFOLD_METAL_SPECS_NAME")) { printf("%s\n", specsName("bioemu2").c_str()); return 0; }
   if (argc == 2 && !strncmp(argv[1], "--list-weights=", 15)) {     // (every tensor of a weights directory, and its shape)
     for (auto& [n, shape] : Model::bundleShapes(argv[1] + 15)) {
       printf("%s [", n.c_str());
@@ -283,6 +282,7 @@ int foldMain(int argc, char** argv) {
     else if (flagInto(a, o)) {}
     else if (!strcmp(a, "--f32")) HALF = false;            // (the float32 reference arm: what --oracle's float32 dump holds)
     else if (!strcmp(a, "--profile")) o.profile = true;     // (every labelled dispatch timed: proportions, not speed)
+    else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
   if (bundle.empty() == blob.empty()) {
@@ -291,7 +291,7 @@ int foldMain(int argc, char** argv) {
   }
   if (samplerRefused(o)) return 1;
   if (o.steps < 2) { fprintf(stderr, "BioEmu2 samples with at least 2 steps, got %d\n", o.steps); return 1; }
-  if (o.profile && !profiling()) setenv("LOCALFOLD_PROFILE", "1", 1);
+  if (o.profile) setProfiling(true);
   const double tStart = now();
   setSource("bioemu2", PORT_SOURCE);
   // the weights decoded on the device: the large matrices straight to float16 on the fast arm (a vector, a table, a norm
