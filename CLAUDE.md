@@ -1,8 +1,9 @@
 # Working on colabfold-metal
 
-The native Metal ports, split out of LocalFold (2026-11-10) with their history. [`docs/METAL.md`](docs/METAL.md)
-is the full record (the layout, the gates' numbers, speed, memory, and the traps that each cost time); this file is
-how to work here.
+The native Metal ports, split out of LocalFold (2026-11-10) with their history. The development material is in
+`dev/`: [`dev/README.md`](dev/README.md) indexes it and says how to run the gates, and [`dev/METAL.md`](dev/METAL.md)
+is the full record (the layout, the gates' numbers, speed, memory, and the traps that each cost time). The README is
+for users. This file is how to work here.
 
 Built and gated on an M2 since the split (2026-11-10/11, and again in the 2026-11-15 cleanup that matched
 colabfold-cuda's: no environment variables, every setting a flag).
@@ -31,3 +32,5 @@ python3 bench/gate.py     # the GEMM's speed, this chip's own times
 
 A baseline is one chip's (`<port>/gate-baseline.<chip>.json`, gate_baseline.py); one with none of its own is held
 to its generation's, else the M2's. `--write` re-records after a deliberate change - only then.
+`--only=` runs part of a gate and `--tmp=<dir>` moves its folds; [`dev/README.md`](dev/README.md) has the rest,
+including the bench gate's per-chip speed baselines.

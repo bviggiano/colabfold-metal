@@ -20,13 +20,8 @@ the arithmetic chosen for Apple's GPUs rather than translated from CUDA.
 | `./cf-ef2` | ESMFold2: a fold from the sequence alone, no alignment | `ef2/` |
 | `./cf-bioemu2` | BioEmu2: an ensemble of structures rather than one | `bioemu2/` |
 | `./cf-rfd4p` | RFD4-Proteina, a design model | `rfd4p/` |
-| `./cf-bench`, `./cf-selftest` | The GEMM speed gate's benchmark, and the core's own tests | `bench/`, `selftest/` |
-| | What every port is written against: the device, memory, the GEMM and flash attention on Apple's 8 x 8 matrix units, the weight decoders | `core/` |
-| | The featurisers (a job JSON in, each port's input out), the weight fetcher, and host C++ shared with colabfold-cuda | `cpp/` |
 
-The commands are built into the top of the checkout. Each folder holds a port's source and its gate (`gate.py`).
-[`docs/METAL.md`](docs/METAL.md) is the full record: the layout, the gates, how fast, memory, and the traps that each
-cost time.
+The commands are built into the top of the checkout. Each folder holds a model's source.
 
 ## What you need
 
@@ -56,6 +51,10 @@ The kernels are Metal source compiled when a binary first runs. The ones a run u
 ./cf-ef2 --sequence=GWSTELEKHREEL... --out=6mrr-ef2.pdb
 ```
 
+ESMFold2 folds from the sequence alone, on the website's ESM-C 600M model by default. `./cf-ef2 --help` lists the
+others: its 300M sibling (`--model=ef2-fast-300m`), and biohub's released ESMFold2-Fast and ESMFold2 on ESM-C 6B
+(`--model=ef2-fast`, `--model=ef2`), which are much larger downloads and also read an alignment (`--a3m=`).
+
 The binaries take the same flags as colabfold-cuda's (`--help` lists them) and write the same files: the structure,
 and AlphaFold 3's confidence files (pLDDT, PAE, PDE, pTM and ipTM, and the ranking score). Many AF3 folds: `./cf-af3 --batch=<file>`
 folds every line (`<out.pdb> <input flags>`) in one process, and `./cf-af3 --serve=<dir>` keeps a model loaded for
@@ -81,30 +80,17 @@ research:
 - **RFD4-Proteina**'s weights are [BSD 3-Clause](https://huggingface.co/nvidia/RFD4-Proteina/blob/main/LICENSE) (the Institute for Protein Design, University of
   Washington; released by NVIDIA).
 
-## Is it right? The gates
+## Is it right?
 
-The gates fold colabfold-cuda's own cases (a copy of those gates is in `cuda/`), score them against the crystal
-structures in `fixtures/`, and hold each to this Mac's own baseline. The A100's result is printed beside every case.
-
-```
-python3 af3/gate.py       # nine models, a ligand and a phosphoserine, DNA, templates, a glycan
-python3 af2/gate.py
-python3 ef2/gate.py
-python3 rfd4p/gate.py     # forty RFD4-Proteina jobs from the published int8 bundle (the same file as colabfold-cuda's)
-python3 bench/gate.py     # the GEMM's speed, this chip's own times
-```
-
-A baseline is one chip's. A chip with none of its own is held to its generation's, else the M2's. `--write`
-records one, and `--tmp=<dir>` puts a gate's folds somewhere other than `/tmp`.
+Each model has a gate that folds colabfold-cuda's own cases and scores them against crystal structures;
+[`dev/README.md`](dev/README.md) says how to run them.
 
 ## How it fits with LocalFold and colabfold-cuda
 
-- **LocalFold** carries this repository as its `metal/` submodule. On a Mac, its server and worker fold through these
-  binaries and this repository's featurisers.
-- **colabfold-cuda** is the same set of ports for NVIDIA. `cpp/` is the same files, byte for byte, in both
-  repositories, so a change to the featuriser merges from one to the other.
-- **The JavaScript references stay in LocalFold.** LocalFold's JavaScript featuriser is the reference the native
-  featurisers are held to, and the RFD4-Proteina gate lives there with it, so this repository has no JavaScript.
+- **LocalFold** carries this repository as its `metal/` submodule. On a Mac, its local server (`localfold serve`)
+  runs the website's page on 127.0.0.1 and folds through these binaries.
+- **colabfold-cuda** is the same set of ports for NVIDIA: the same flags, inputs and outputs, and the same
+  featurisers.
 
 ## Credits and licence
 
@@ -113,3 +99,8 @@ The code is [Beerware](LICENSE). It grew inside LocalFold, so its history and it
 The models are their authors'. For the method, cite the original publications, starting with AlphaFold:
 
 > Jumper J, et al. Highly accurate protein structure prediction with AlphaFold. *Nature* 596, 583–589 (2021).
+
+## Developing
+
+[`dev/README.md`](dev/README.md) is for changing the ports: the layout, the gates, and the record of what was
+measured.
