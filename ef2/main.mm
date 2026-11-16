@@ -6,6 +6,7 @@
 #include "ef2.h"
 #include "host.h"
 #include "standalone_api.h"
+#include "walks.inc"        // (af3-any-model's ESMFold2 blobs, as published: cuda/ef2/make_walk.py's, the same bytes)
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -51,7 +52,11 @@ int foldInput(const Opts& o) {
   // the residual scale is the architecture's, sqrt(layers / 36) (esm's EsmcTransformerStack; biohub's 300M runs 0.912871):
   // derived, not read - tools/export_esmc_model.py wrote 1.0 for every tower, and the 300M bundle the registry pins
   // carries it (its language-model pair 8.1e-3 from biohub's with 1.0, 2.2e-3 derived: tools/esmc/probe-esmfold2-lm-pair.py)
-  const int layers = (int)M.meta("meta/layers");
+  // (af3-any-model's ESM-C blob carries no header: its shapes say the tower - 80 blocks of 2560, heads of 64)
+  const bool blobTower = M.has("c/esmc/embed/weights");
+  int blobLayers = 0;
+  while (blobTower && M.hasInt8("c/esmc/blocks/qkv/" + std::to_string(blobLayers) + "/weights")) ++blobLayers;
+  const int layers = blobTower ? blobLayers : (int)M.meta("meta/layers");
   const float residualScale = (float)std::sqrt(layers / 36.0);
   if (std::fabs(M.meta("meta/residualScale", residualScale) - residualScale) > 1e-4) {
     static bool said = false;
@@ -59,7 +64,9 @@ int foldInput(const Opts& o) {
                        M.meta("meta/residualScale"), layers, residualScale);
     said = true;
   }
-  Esmc e{(int)M.meta("meta/lm_rows"), (int)M.meta("meta/width"), (int)M.meta("meta/heads"), dimOf("c/blocks/0/fc2/weights", 0),
+  const int width = blobTower ? dimOf("c/esmc/embed/weights", 1) : (int)M.meta("meta/width");
+  Esmc e{(int)M.meta("meta/lm_rows"), width, blobTower ? width / 64 : (int)M.meta("meta/heads"),
+         blobTower ? (int)M.int8("c/esmc/blocks/fc2/0/weights").rows : dimOf("c/blocks/0/fc2/weights", 0),
          layers, (int)M.meta("meta/pairChannels"), residualScale};
   printf("ESMFold2: %d tokens, %d atoms, %d tower rows\n", T, (int)M.meta("meta/atoms"), e.rows);
   int C = e.pair;
@@ -79,7 +86,9 @@ int foldInput(const Opts& o) {
   if (o.profile) profileReport("language model");
   printf("language model %.1f ms\n", ms(t0));
   releaseScratch({"esmc.", "shim.", "tower."});      // (tower.: a resident tower's expanded matrices, ~140 MB at 6B)
-  if (!KEEP_TOWER) M.unloadBundle("c");      // (read once: a process that folds once gives it back - 1.2 GB of ESM-C 600M)
+  // (read once: a process that folds once gives it back - 1.2 GB of ESM-C 600M; a blob tower's matrices are its mapped
+  // codes, no allocation, and its few float tensors stay)
+  if (!KEEP_TOWER && !blobTower) M.unloadBundle("c");
   if (getenv("EF2_SAVE_LMZ")) {
     auto h = download(lmZ, (size_t)T * T * C); FILE* f = fopen(getenv("EF2_SAVE_LMZ"), "wb"); fwrite(h.data(), 4, h.size(), f); fclose(f);
   }
@@ -240,7 +249,23 @@ int foldMain(int argc, char** argv) {
     auto ends = [&](const char* s) { size_t k = strlen(s); return n.size() >= k && !n.compare(n.size() - k, k, s); };
     return ends("/fc1/weights") || ends("/transition1") || ends("/swishWeights") || ends("/ffnUp");
   };
-  M.loadBundle(foldBundle, "f", asHalf, nullptr, isSwiglu);
+  // a folding model: an exported bundle, or af3-any-model's esmfold2/<name>.bin.zst (its shim beside it, <name>.lm.npz)
+  // read as published through its generated walk (walks.inc)
+  auto blobIn = [](const std::string& dir) {
+    std::string found;
+    if (FILE* m = fopen((dir + "/manifest.json").c_str(), "r")) { fclose(m); return found; }
+    if (DIR* d = opendir(dir.c_str())) {
+      while (dirent* e = readdir(d)) { std::string n = e->d_name; if (n.size() > 8 && !n.compare(n.size() - 8, 8, ".bin.zst")) found = n.substr(0, n.size() - 8); }
+      closedir(d);
+    }
+    return found;
+  };
+  if (std::string base = blobIn(foldBundle); base.empty()) M.loadBundle(foldBundle, "f", asHalf, nullptr, isSwiglu);
+  else {
+    const std::vector<std::string>* walk = base == "esmfold2" ? &walk_esmfold2() : base == "esmfold2_fast" ? &walk_esmfold2_fast() : nullptr;
+    if (!walk) die("%s: no weight walk for %s (esmfold2, esmfold2_fast)", foldBundle.c_str(), base.c_str());
+    M.loadBundleWalk(foldBundle, *walk, "", asHalf);
+  }
   prepareTrunkWeights();
   prepareAtomWeights();
   prepareDiffusionWeights();
@@ -254,7 +279,9 @@ int foldMain(int argc, char** argv) {
     return layers * 12 * width * width * 2 > 4e9;      // (qkv 3, attn_out 1, fc1 ~5.3, fc2 ~2.7: ~12 C^2 a block)
   };
   if (getenv("EF2_STARTUP")) { mt::sync(); printf("folding model up %.0f ms (%.2f GB)\n", ms(tStart), M.weightBytes() / 1e9); }
-  M.loadBundle(esmcBundle, "c", asHalf, residentTower, isSwiglu);
+  // the tower: an exported bundle, or af3-any-model's lm/esmc.bin.zst with its int8 blocks resident as published
+  if (blobIn(esmcBundle).empty()) M.loadBundle(esmcBundle, "c", asHalf, residentTower, isSwiglu);
+  else M.loadBlobResident(esmcBundle, "c", "esmc/blocks/");
   if (getenv("EF2_STARTUP") && M.residentBytes()) printf("tower: %.2f GB resident as codes\n", M.residentBytes() / 1e9);
   if (getenv("EF2_STARTUP")) { mt::sync(); printf("weights up %.0f ms\n", ms(tStart)); }
   if (!serveDir.empty()) {

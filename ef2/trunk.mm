@@ -362,6 +362,18 @@ void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t s
   releaseScratch({"msa."});
 }
 
+// the distogram's bias on (z + z^T) W: the export's, or af3-any-model's half_logits bias (f/distogram/halfBias), which AF3
+// adds to each side of half + half^T - so twice - doubled once (cuda/ef2/src/trunk.cuh's distogramBias)
+static const float* distogramBias() {
+  if (M.meta("f/distogram/halfBias", 0) == 0) return F("distogram/bias");
+  const size_t n = M.len("f/distogram/bias");
+  return M.derived<float>("ef2.distogram.bias2", n, [&](float* out) {
+    const float* h = M.hostF("f/distogram/bias");
+    std::vector<float> two(h, h + n);
+    for (auto& v : two) v *= 2.f;
+    upload(out, two.data(), n * sizeof(float));
+  });
+}
 std::vector<float> contactMap(const float* z, int T, int C) {
   if (!M.has("contact_bins")) return {};
   int bins = (int)M.meta("meta/distogramBins");
@@ -376,7 +388,7 @@ std::vector<float> contactMap(const float* z, int T, int C) {
   for (size_t p0 = 0; p0 < P; p0 += per) {
     size_t n = std::min(per, P - p0);
     run1d("ef2_sym_rows", (n * C) >> 2, SymRowsArgs{z, zs, p0, n, (uint)T, (uint)C});
-    lin(zs, "f/distogram/weights", dg, n, C, Bn, 0.f, F("distogram/bias"));
+    lin(zs, "f/distogram/weights", dg, n, C, Bn, 0.f, distogramBias());
     run1d("ef2_contacts", n, ContactsArgs{dg, Ii("contact_bins") + p0, probs + p0, n, (uint)bins, 0});
   }
   return download(probs, P);

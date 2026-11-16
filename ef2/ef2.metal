@@ -95,6 +95,14 @@ kernel void ef2_embed(LF_ARGS(EmbedArgs)) {
   uint row = lf_udiv((uint)t, a.C), c = (uint)t - row * a.C;
   a.x[t] = a.table[(ulong)a.ids[row] * a.C + c];
 }
+kernel void ef2_expand8(LF_ARGS(Expand8Args)) {
+  ulong t = LF_INDEX;
+  if (t >= (ulong)a.rows * a.out) return;
+  uint row = lf_udiv((uint)t, a.out), col = (uint)t - row * a.out;
+  device const uchar* s = a.scales + 4 * ((ulong)lf_udiv(row, a.g) * a.out + col);
+  float scale = as_type<float>((uint)s[0] | ((uint)s[1] << 8) | ((uint)s[2] << 16) | ((uint)s[3] << 24));
+  a.w[t] = (half)((float)(char)a.codes[t] * scale);
+}
 // rotary, split halves: channel d with d + 32 of each 64-wide head, position = row; sin/cos computed once per (row, d)
 kernel void ef2_rope(LF_ARGS(RopeArgs)) {
   uint t = (uint)LF_INDEX;
