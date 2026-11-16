@@ -36,9 +36,9 @@ fold writes the structure and its confidences.
 
 MODELS (--model=)
   af3            AlphaFold 3 (default) - Google DeepMind's parameters, academic non-commercial use only: the
-                 first download asks you to accept the terms, or set LOCALFOLD_ACCEPT_MODEL_TERMS=alphafold3
+                 first download asks you to accept the terms, or pass --accept-model-terms=alphafold3
   boltz2  chai1  protenix2  intellifold2  rosettafold3  opendde  openbind0
-                 (chai1 also downloads ESM2 3B, 2.5 GB; rosettafold3 and chai1 have no Flow sampler)
+                 (chai1 also downloads ESM2 3B, 2.5 GB)
 
 INPUT
   --job=<job.json>         an AlphaFold 3 job file, either dialect: proteins, DNA, RNA, ligands (CCD or SMILES),
@@ -52,13 +52,16 @@ INPUT
   --ccd=<components.cif>   read every CCD component from this local dictionary (wwPDB's components.cif, or .gz)
                            instead of fetching each from the RCSB; `fetch-weights ccd` downloads one into the weights
                            directory, which is then read by default
+  --ccd-dir=<dir>          where components fetched from the RCSB are cached (default ~/.cache/localfold/ccd)
 
 ALIGNMENT (none by default: single sequence)
   --search                 the protein chains' alignments from the ColabFold MMseqs2 server, paired for a
                            complex - SENDS YOUR SEQUENCES TO api.colabfold.com; kept as <out>.a3m
+  --msa-server=<url>       the MMseqs2 server --search (and --search-templates) asks, in place of
+                           https://api.colabfold.com - your own, for one
   --a3m=<a.a3m>[,<b.a3m>]  one alignment per protein chain
   --paired-a3m=<...>       a complex's paired rows
-  --max-msa=1024           rows kept
+  --max-msa=1024           the rows a trunk pass reads, drawn afresh each pass (at most 1024: AlphaFold 3's num_msa)
 
 TEMPLATES (up to four slots)
   --template=<file>:<chain>[@<query chain>]
@@ -68,7 +71,11 @@ TEMPLATES (up to four slots)
                            separates slots:
                            --template=1brs.pdb:A@0+1brs.pdb:D@1
                            --template=a.pdb:A@0&b.pdb:A@1
+  --no-span-chains         a '+'-joined slot's chains masked from each other, as '&' packs them (it speaks across
+                           them by default: one structure's interface)
   --search-templates       each protein chain's best four hits from the MMseqs2 search
+  --template-search-chains=0,1
+                           with --search: each listed chain's best hit, every chain's in one slot
 
 FOLD
   --out=<path>             fold.pdb by default; a .cif name writes mmCIF
@@ -86,6 +93,11 @@ FOLD
   --frames=<dir>           each intermediate result as it lands: contacts-PP-of-NN.u8 after every trunk
                            pass, frame-SSSS.pdb every diffusion step
   --save-embeddings  --save-distogram
+  --motif=<file>           each diffusion step's denoised estimate has these atoms put at these coordinates - lines
+                           "<token> <atom> <x> <y> <z>" (a token 0-based, or -<asym id> for a whole chain, a ligand's
+                           atoms found by name), at least three; the target is fitted rigidly onto the estimate's own
+                           atoms first, so the motif keeps its shape and the fold chooses where it sits
+  --motif-until=<A>        ...only while the step's noise level is above A, so the last steps are the model's own
 
 MANY FOLDS
   --batch=<file>           every line "<out> <input flags>" in this one process: the weights uploaded once, each
@@ -101,9 +113,25 @@ OUTPUT (for --out=fold.pdb)
   fold_sample<k>.*, fold_ranking_scores.csv   with several samples or seeds
   fold.a3m                        the searched alignment
 
+GPUS AND MEMORY
+  --gpus=N|all             one fold across several GPUs (one process a GPU, the pair split between them) - one job
+                           at a time: not with --serve, --frames, --save-* or --recycle-tolerance, nor chai1 or opendde
+  --memory=<GB>            hold the fold to this much device memory (the big-input paths take over sooner)
+
+DIAGNOSTICS
+  --mem                    device memory in use at each phase, and the largest scratch buffers
+  --stages                 each stage's time, the trunk's and the diffusion's
+  --profile                the GPU's busiest kernels (needs CUPTI, the CUDA toolkit's extras/CUPTI/lib64)
+
+PRECISION
+  --exact                  float32 throughout - the path the reference oracles hold to 1e-6; slower. The default
+                           is the fast path: f16/bf16 storage on the tensor cores, accumulation in float32
+  --no-fp8                 on a card with FP8 tensor instructions (CUDA, compute capability 8.9 on), the fast path
+                           without its FP8 GEMMs and attention - to match a fold made on a card without them
+
 WEIGHTS
   --weights-dir=<dir>             where the weights are kept, and downloaded to when absent (default below)
-  LOCALFOLD_ACCEPT_MODEL_TERMS=alphafold3   accept DeepMind's terms without the prompt
+  --accept-model-terms=alphafold3  accept DeepMind's terms without the prompt
 
 A refusal is one line, 'Error: ...', and a nonzero exit. More: af3/README.md.
 )";
@@ -135,6 +163,7 @@ INPUT
 ALIGNMENT (none by default: single sequence)
   --search                 from the ColabFold MMseqs2 server, paired for a complex - SENDS YOUR SEQUENCES TO
                            api.colabfold.com; kept as <out>.a3m
+  --msa-server=<url>       the MMseqs2 server --search asks, in place of https://api.colabfold.com
   --a3m=<a.a3m>[,<b.a3m>]  one alignment per chain
   --paired-a3m=<...>       a complex's paired rows
   --max-msa=512            cluster centres
@@ -160,6 +189,16 @@ OUTPUT (for --out=fold.pdb)
   fold_confidences.json           per-atom pLDDT, PAE, contact probabilities (AlphaFold 3's layout)
   fold_summary_confidences.json   pTM, ipTM, mean pLDDT
   fold.a3m                        the searched alignment
+
+DIAGNOSTICS
+  --mem                    device memory in use at each phase, and the largest scratch buffers
+  --profile                the GPU's busiest kernels (needs CUPTI, the CUDA toolkit's extras/CUPTI/lib64)
+
+PRECISION
+  --exact                  float32 throughout - the path the reference oracles hold to 1e-6; slower. The default
+                           is the fast path: f16/bf16 storage on the tensor cores, accumulation in float32
+  --no-fp8                 on a card with FP8 tensor instructions (CUDA, compute capability 8.9 on), the fast path
+                           without its FP8 GEMMs and attention - to match a fold made on a card without them
 
 WEIGHTS
   --weights-dir=<dir>             where the weights are kept, and downloaded to when absent (default below)
@@ -194,6 +233,7 @@ INPUT
   --modify=SEP@3[@<chain>] modified residues: CODE@position (1-based), comma-separated
   --a3m=<a.a3m>[,<b.a3m>]  the released ef2-fast and ef2 only; the fast 600M/300M read no alignment
   --ccd=<components.cif>   read CCD components from this local dictionary instead of the RCSB (as af3 does)
+  --ccd-dir=<dir>          where components fetched from the RCSB are cached (default ~/.cache/localfold/ccd)
   (no templates)
 
 FOLD
@@ -201,16 +241,29 @@ FOLD
   --seed=N                 the sampler's noise (0)
   --steps=N                scheduled sampler steps: 15 (11 run), raised to 64 when the input has a ligand,
                            ion or modified residue, which fewer steps tear apart
+  --passes=N               the trunk's passes (the checkpoint's: its recycles + 1, else 4)
   --update=exponential     the sampler's step x = r^S x + (1 - r^S) d (Blitz's) rather than Euler's;
                            --schedule=geometric spaces the levels evenly in log sigma (15 scheduled then run 13);
                            --no-churn drops the noise injection. Measured in docs/EF2FAST.md: no default changes
   --frames=<dir>           intermediate results as they land: contacts-00-of-01.u8 after the trunk,
                            frame-SSSS-NNNN.pdb every sampler step
+  --inputs-window=128      the atom inputs' attention window, in atoms (biohub's 128); 0 attends densely
 
 OUTPUT (for --out=fold.pdb)
   fold.pdb                        the structure, B-factors pLDDT
   fold_confidences.json           per-atom pLDDT, PAE, contact probabilities (AlphaFold 3's layout)
   fold_summary_confidences.json   pTM, ipTM, mean pLDDT
+
+GPUS AND DIAGNOSTICS
+  --gpus=N|all             the trunk across several GPUs (one process a GPU) - not with --frames
+  --mem                    device memory in use at each phase, and the largest scratch buffers
+  --profile                the trunk's busiest kernels, and the start-up's times (needs CUPTI)
+
+PRECISION
+  --exact                  float32 throughout - the path the reference oracles hold to 1e-6; slower. The default
+                           is the fast path: f16/bf16 storage on the tensor cores, accumulation in float32
+  --no-fp8                 on a card with FP8 tensor instructions (CUDA, compute capability 8.9 on), the fast path
+                           without its FP8 GEMMs and attention - to match a fold made on a card without them
 
 WEIGHTS
   --weights-dir=<dir>             where the weights are kept, and downloaded to when absent (default below)
@@ -237,6 +290,7 @@ INPUT
   --a3m=<a.a3m>[,<b.a3m>]  an alignment: one merged over the protein chains, or one a protein chain
   --paired-a3m=<...>       ...and the paired rows of a complex, the same way
   --ccd=<components.cif>   read CCD components from this local dictionary instead of the RCSB
+  --ccd-dir=<dir>          where components fetched from the RCSB are cached (default ~/.cache/localfold/ccd)
   (no templates, no search: search with msa-search, or fold through the page)
 
 MODE
@@ -264,6 +318,15 @@ FOLD
 OUTPUT (for --out=fold.pdb)
   fold.pdb, fold_sample-<k>.pdb   the samples
   fold_confidences.json           the contact probabilities (AlphaFold 3's layout); pLDDT and PAE null
+
+DIAGNOSTICS
+  --mem                    device memory in use at each phase, and the largest scratch buffers
+
+PRECISION
+  --exact                  float32 throughout - the path the reference oracles hold to 1e-6; slower. The default
+                           is the fast path: f16/bf16 storage on the tensor cores, accumulation in float32
+  --no-fp8                 on a card with FP8 tensor instructions (CUDA, compute capability 8.9 on), the fast path
+                           without its FP8 GEMMs and attention - to match a fold made on a card without them
 
 WEIGHTS
   --weights-dir=<dir>             where the weights are kept, and downloaded to when absent (default below)
@@ -373,13 +436,13 @@ static int af3Client(Run& run) {
   Run probe = run; probe.model = model;
   for (auto& f : ccdFlag(probe)) extra.push_back(f);
   featuriseAf3Into(withAll(without(run.list, {"server"}), extra)(in), in);
-  // the job: its input, then a flag a line (--out and --frames absolute)
+  // the job: its input, then a flag a line (--out, --frames and --motif absolute: the server runs elsewhere)
   std::string flags = in + "\n";
   bool out = false;
   for (auto& f : run.foldFlags()) {
     std::string n = flagName(f);
     if (n == "server") continue;
-    if (n == "out" || n == "frames") { flags += "--" + n + "=" + absolute(run.args.option(n)) + "\n"; out |= n == "out"; continue; }
+    if (n == "out" || n == "frames" || n == "motif") { flags += "--" + n + "=" + absolute(run.args.option(n)) + "\n"; out |= n == "out"; continue; }
     flags += f + "\n";
   }
   if (!out) flags += "--out=" + absolute(run.out) + "\n";
@@ -450,6 +513,13 @@ static int af3Batch(Run& run, const std::vector<std::string>& foldArgs, const st
   return runFold(fold, a);
 }
 
+// The fold's precision: --fast unless the command names --exact (the float32 oracle path), which reaches the fold
+// through foldFlags() itself. Both repositories' ports take --fast; colabfold-cuda's take it as their default as well.
+inline std::vector<std::string> precisionFlag(const Run& run) {
+  for (auto& a : run.list) if (a == "--exact") return {};
+  return {"--fast"};
+}
+
 static int af3(Run& run, int (*fold)(int, char**), const char* argv0) {
   // (option(), not has(): has() matches a bare --flag, and each of these takes a value)
   if (!run.args.option("server").empty()) return af3Client(run);
@@ -463,7 +533,7 @@ static int af3(Run& run, int (*fold)(int, char**), const char* argv0) {
   std::vector<std::string> foldArgs = {"--bundle=" + w.dirs[0], "--family=" + run.model};
   if (w.dirs.size() > 1) foldArgs.push_back("--esm-bundle=" + w.dirs[1]);       // (chai-1's ESM2 3B)
   foldArgs.push_back("--fold");
-  foldArgs.push_back("--fast");
+  for (auto& f : precisionFlag(run)) foldArgs.push_back(f);
   for (auto& f : without(run.foldFlags(), {"batch", "out"})) foldArgs.push_back(f);
   std::vector<std::string> extra = {"--no-weights", "--family=" + run.model};
   for (auto& f : ccdFlag(run)) extra.push_back(f);
@@ -487,7 +557,8 @@ static int af3(Run& run, int (*fold)(int, char**), const char* argv0) {
 static int af2(Run& run, int (*fold)(int, char**), const char* argv0) {
   fetch::ModelWeights w = weightsFor(run, "af2");
   std::string bundle = w.dirs[0];
-  std::vector<std::string> foldArgs = {"--bundle=" + bundle, "--fast"};
+  std::vector<std::string> foldArgs = {"--bundle=" + bundle};
+  for (auto& f : precisionFlag(run)) foldArgs.push_back(f);
   // models 2-5 of each are published as deltas on model 1, read as the page reads them
   if (w.dirs.size() > 1) foldArgs.push_back("--delta=" + w.dirs[1]);
   std::string warm = af2WarmShape(run.args);
@@ -504,7 +575,8 @@ static int ef2(Run& run, int (*fold)(int, char**), const char* argv0) {
   std::string trunk = w.dirs[0], tower = w.dirs[1];
   // (the experimental tier zeroes the alignment's features and has no MSA encoder: an alignment there is read by
   // nothing, so it was refused above rather than dropped; the released ef2-fast reads its profile, ef2 also encodes it)
-  std::vector<std::string> foldArgs = {"--fold-bundle=" + trunk, "--esmc-bundle=" + tower, "--fast"};
+  std::vector<std::string> foldArgs = {"--fold-bundle=" + trunk, "--esmc-bundle=" + tower};
+  for (auto& f : precisionFlag(run)) foldArgs.push_back(f);
   std::string warm = ef2WarmShape(run.args);
   if (!warm.empty()) foldArgs.push_back("--warm=" + warm);
   for (auto& f : run.foldFlags()) foldArgs.push_back(f);
@@ -534,7 +606,8 @@ static const std::set<std::string> BIOEMU2_INPUT = {"mode", "contacts", "propaga
 
 static int bioemu2(Run& run, int (*fold)(int, char**), const char* argv0) {
   fetch::ModelWeights w = weightsFor(run, "bioemu2");
-  std::vector<std::string> foldArgs = {"--weights=" + w.dirs[0], "--fast"};
+  std::vector<std::string> foldArgs = {"--weights=" + w.dirs[0]};
+  for (auto& f : precisionFlag(run)) foldArgs.push_back(f);
   for (auto& f : run.foldFlags()) if (!BIOEMU2_INPUT.count(flagName(f))) foldArgs.push_back(f);
   std::vector<std::string> extra;
   for (auto& f : ccdFlag(run)) extra.push_back(f);

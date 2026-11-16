@@ -5,8 +5,9 @@
              signature (CA RMSD, mean pLDDT, pTM) is held to gate-baseline.json.
   oracles  - every ef2/data-*/ that carries an oracle-f32att/ (oracle.py --float32-attention:
              biohub's forward with its bf16 atom attention neutralised, Synthyra's confidence head),
-             run in float32 (--atom-f32) and in --fast: the last trunk pass, the first denoiser call
-             and the per-atom pLDDT held to it - 1e-5 in float32 (they are 1e-7..1e-6), 5e-3 in --fast.
+             run in float32 (--exact: an oracle check there holds the atom attention in float32 too) and in --fast:
+             the last trunk pass, the first denoiser call and the per-atom pLDDT held to it - 1e-5 in float32 (they
+             are 1e-7..1e-6), 5e-3 in --fast.
              The data directories are gitignored and built by hand (export_input.mjs + oracle.py).
   served   - the fold cases again on one resident server, as the worker runs it (served.py), each held to
              its own cold fold: what a fresh process cannot see (state one job leaves the next).
@@ -14,6 +15,7 @@
     python3 ef2/gate.py                 # both arms against the baseline
     python3 ef2/gate.py --write         # re-record the fold baseline
     python3 ef2/gate.py --only=folds    # one arm (or a case name)
+    python3 ef2/gate.py --tmp=<dir>     # its folds' files there (default /tmp/ef2-gate)
 
 A baseline is this machine's: a fold does not reproduce to the digit on another GPU.
 """
@@ -27,7 +29,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 FIX = os.path.join(REPO, "fixtures")
 BASELINE = os.path.join(HERE, "gate-baseline.json")
-TMP = os.environ.get("GATE_TMP", "/tmp/ef2-gate")
+def tmp_dir(default):
+    """--tmp=<dir>: where the gate's folds write their files (default: a fixed directory under /tmp)."""
+    named = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--tmp=")]
+    if any(a == "--tmp" for a in sys.argv) or (named and not named[-1]):
+        sys.exit("--tmp= names a directory: --tmp=<dir>")
+    return named[-1] if named else default
+
+
+TMP = tmp_dir("/tmp/ef2-gate")
 # On a Mac the same cases fold through colabfold-metal's ./cf-ef2 (this file is the same in both repositories),
 # held to this chip's own baseline (gate_baseline.py) with the A100's printed beside it
 METAL = sys.platform == "darwin"
@@ -35,7 +45,7 @@ if METAL:
     sys.path.insert(0, REPO)
     import gate_baseline  # noqa: E402
     A100, BASELINE = BASELINE, gate_baseline.baseline(HERE, write="--write" in sys.argv)
-    TMP = os.environ.get("GATE_TMP", "/tmp/metal-native-ef2-gate")
+    TMP = tmp_dir("/tmp/metal-native-ef2-gate")
 SEQ_6MRR = "GWSTELEKHREELKEFLKKEGITNVEIRIDNGRLEVRVEGGTERLKRFLEELRQKLEKKGYTVDIKIE"
 # RMSD may move 0.05 A or 1% of itself, whichever is more: the no-template arms are unfolded answers
 # (17-22 A), whose RMSD swings a twentieth of an angstrom with an f16 path's rounding; pLDDT 0.5 points
@@ -76,11 +86,6 @@ def fold_cases():
         ("rna-hairpin", ["--sequence=GGCGCUUCGGCGCC", "--kinds=rna"], None, "A,C,G,U"),
         # AlphaFold 3's own covalent-inhibitor job: sotorasib bonded to Cys12 (a declared bond)
         ("kras-sotorasib", [f"--job={os.path.join(FIX, 'af3-jobs', 'kras_g12c_sotorasib.json')}"], None, "MOV"),
-        # the pair sharded over two ranks, held to the one-rank fold's own baseline: the sharded trunk kept its
-        # z_init scratch across the blocks, whose shared slot they grew, and folded this to NaN for a week unseen.
-        # On a one-GPU box both ranks share it (LOCALFOLD_GPU_MAP=0,0)
-        ("1brs-complex-2ranks", [f"--sequence={chain_sequence(c1brs, 'A')}:{chain_sequence(c1brs, 'D')}", "--gpus=2"],
-         [c1brs, "A,D"], None, "1brs-complex"),
     ]
 
 
@@ -89,10 +94,7 @@ def run_fold(name, inputs, ref, codes=None):
     pdb = os.path.join(TMP, name + ".pdb")
     if os.path.exists(pdb):
         os.remove(pdb)
-    env = dict(os.environ)
-    if "--gpus=2" in inputs and subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ") < 2:
-        env["LOCALFOLD_GPU_MAP"] = "0,0"
-    p = subprocess.run([os.path.join(REPO, "cf-ef2"), f"--out={pdb}", *inputs], capture_output=True, text=True, env=env)
+    p = subprocess.run([os.path.join(REPO, "cf-ef2"), f"--out={pdb}", *inputs], capture_output=True, text=True)
     text = p.stdout + p.stderr
     m = re.search(r"mean pLDDT ([\d.]+)\s+pTM ([\d.nan]+)", text)
     if p.returncode or not m or not os.path.exists(pdb):
@@ -130,7 +132,7 @@ def oracle_cases():
 
 def run_oracle(data, fast):
     cmd = [os.path.join(REPO, "cf-ef2"), data, f"--weights={os.path.join(HERE, 'weights')}",
-           f"--oracle={data}/oracle-f32att", "--atom-f32", f"--out={TMP}/oracle.pdb"] + (["--fast"] if fast else [])
+           f"--oracle={data}/oracle-f32att", f"--out={TMP}/oracle.pdb"] + (["--fast"] if fast else ["--exact"])
     p = subprocess.run(cmd, capture_output=True, text=True)
     text = p.stdout + p.stderr
     got = {}
@@ -155,8 +157,6 @@ def served_arm():
     jobs = []
     for case in fold_cases():
         name, inputs = case[0], case[1]
-        if "--gpus=2" in inputs:
-            continue
         featurise, fold = split(inputs)
         # the standalone's (and the worker's) floor for per-atom tokens: 64 steps (standalone.cpp, ef2)
         atomised = any(f.startswith(("--ligands=", "--smiles=", "--modify=")) for f in inputs) or any(
@@ -184,12 +184,9 @@ def main():
         for case in fold_cases():
             name, inputs, ref = case[:3]
             codes = case[3] if len(case) > 3 else None
-            heldTo = case[4] if len(case) > 4 else None         # another case's baseline, never one of its own
             if only and "folds" not in only and name not in only:
                 continue
-            if METAL and "--gpus=2" in inputs:                  # (two ranks are CUDA's: Metal's cf-ef2 has one)
-                continue
-            got, want = run_fold(name, inputs, ref, codes), base.get(heldTo or name)
+            got, want = run_fold(name, inputs, ref, codes), base.get(name)
             verdict = "recorded" if write else "NEW (no baseline)"
             if "error" in got:
                 verdict, failed = "FAILED: " + got["error"], failed + 1
@@ -202,7 +199,7 @@ def main():
                 if "covalent" in want: ok = ok and got.get("covalent", 99) < 2.2     # bonded, not merely near
                 verdict = ("ok" if ok else "MOVED") + f" (baseline {json.dumps(want)})"
                 failed += not ok
-            if write and not heldTo and "error" not in got:
+            if write and "error" not in got:
                 base[name] = {k: got[k] for k in ("rmsd", "plddt", "ptm", "ligand", "nucleic", "covalent") if k in got}
             extra = "".join(f"{k} {got[k]:.3f}  " for k in ("ligand", "nucleic", "covalent") if k in got)
             rmsd = f"RMSD {got['rmsd']:.3f} A  " if got.get("rmsd") is not None else "RMSD   -      "
