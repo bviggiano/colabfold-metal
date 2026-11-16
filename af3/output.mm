@@ -130,7 +130,7 @@ void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& ord
   int nc = (int)chains.size();
   auto chainOf = [&](int a) { return (int)(std::find(chains.begin(), chains.end(), a) - chains.begin()); };
   // chain_pair_iptm, chain_ptm (its diagonal) and chain_iptm (iptm_xchain) as AlphaFold 3 defines them
-  // (cuda/featurise/ptm.h, every port's): tmTerm its INTERFACE term, the anchors the tokens with frames
+  // (cpp/featurise/ptm.h, every port's): tmTerm its INTERFACE term, the anchors the tokens with frames
   const ptm::Layout L = ptm::layout(asym, seq, n);
   const std::vector<char> frame = tokenFrameMask(n);
   ptm::Chains cs;

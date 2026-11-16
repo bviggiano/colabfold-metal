@@ -1,4 +1,4 @@
-// AlphaFold 2's kernels (metal/af2): the embedder's features, the Evoformer's layouts and its global column attention,
+// AlphaFold 2's kernels (af2/): the embedder's features, the Evoformer's layouts and its global column attention,
 // the template features, and the structure module's frames and side chains. cuda/af2/src is the reading.
 
 // ---------------------------------------------------------------- the embedder

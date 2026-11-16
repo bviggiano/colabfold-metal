@@ -1,4 +1,4 @@
-// RFD4-Proteina's kernel arguments (metal/core/args.h conventions: one declaration read by the host and by Metal).
+// RFD4-Proteina's kernel arguments (core/args.h conventions: one declaration read by the host and by Metal).
 #pragma once
 #include "args.h"
 

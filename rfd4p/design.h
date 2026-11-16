@@ -1,6 +1,6 @@
 // The design a sampled trajectory becomes: the atom records, and what the writer and the metrics both read.
 //
-// 🔴 THE RECORDS ARE cuda/rfd4p's OWN, DERIVED AT BUILD TIME AND NOT COPIED. `metal/rfd4p/derive.sh` extracts
+// 🔴 THE RECORDS ARE cuda/rfd4p's OWN, DERIVED AT BUILD TIME AND NOT COPIED. `rfd4p/derive.sh` extracts
 // the host half of `cuda/rfd4p/src/generate.cuh` into `rfd4p-gen-host.h` on every build - `AtomRecord`, the
 // record builder, the two writers, the insertion mapping and the input-frame alignment - because all of it is
 // plain C++ that both ports must agree on to the BYTE: `cuda/rfd4p/check-writer.mjs` holds that writer to the

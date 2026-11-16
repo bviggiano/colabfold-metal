@@ -1,5 +1,5 @@
-// cf-af3 on Metal: the AlphaFold 3 lineage natively over cuda/featurise's input, a bundle read through its
-// weight walk (cuda/featurise/af3_weights.h).
+// cf-af3 on Metal: the AlphaFold 3 lineage natively over cpp/featurise's input, a bundle read through its
+// weight walk (cpp/featurise/af3_weights.h).
 //
 //   cf-af3 <input dir> --bundle=<dir> --family=<model> [--out=fold.pdb] [--steps=200] [--recycles=3]
 //                 [--samples=1] [--seed=N | --seeds=a,b] [--update=euler|exponential]

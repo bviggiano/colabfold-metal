@@ -1,4 +1,4 @@
-// metal/bench: the shipped GEMM, attention and LayerNorm timed at a shape, interleaved where there are arms (this laptop's
+// bench/: the shipped GEMM, attention and LayerNorm timed at a shape, interleaved where there are arms (this laptop's
 // clock drifts over minutes).
 //   ./cf-bench <out> <rows> <in> [arms: plain, beta, ext - comma-separated, default plain] [types: hhh|hhf|fhf] [reps]
 //     plain  gemm() as a port calls it: lf_gemm, or the matrix units' GEMM where the GPU has them

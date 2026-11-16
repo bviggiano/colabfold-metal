@@ -44,7 +44,7 @@ concatenate them as before.
 
    On the A100, blob against export was 1.687 Å / pLDDT 92.26 against 1.688 / 92.27, atoms 0.015 Å apart on average.
    ESMFold2 was 1.975 / 97.38 both ways, 0.004 Å apart. Expect about the same here. A large difference means a
-   wrong walk line, a wrong `towerKey`, or the expansion: read the language model's pair first (`EF2_SAVE_LMZ`).
+   wrong walk line, a wrong `towerKey`, or the expansion: compare the language model's pair first.
 4. Then `--model=ef2`, which adds the MSA encoder, 48 blocks and its own shim.
 
 Suspects if something breaks:

@@ -1,5 +1,5 @@
-// af3-any-model's int8 blob (bioemu2.int8.bin.zst - what cuda/featurise/fetch.h fetches for `bioemu2`, and what
-// cuda/bioemu2 and the worker fold with) read AS the page's bundle: a weight walk (metal/core's loadBundleWalk) that
+// af3-any-model's int8 blob (bioemu2.int8.bin.zst - what cpp/featurise/fetch.h fetches for `bioemu2`, and what
+// cuda/bioemu2 and the worker fold with) read AS the page's bundle: a weight walk (core's loadBundleWalk) that
 // writes every bundle tensor this port reads from the blob's, so the port has one set of names and layouts whichever
 // weights it is given. tools/export_bioemu2_model.py is the reading - this is that export, done on the device:
 //

@@ -1,4 +1,4 @@
-// ESMFold2's kernels (metal/ef2): the language model's, the trunk's, the atom transformer's, the diffusion module's and
+// ESMFold2's kernels (ef2/): the language model's, the trunk's, the atom transformer's, the diffusion module's and
 // the confidence head's. cuda/ef2/src is the reading: the same arithmetic, written for Apple's GPUs - 32-bit index
 // math (lf_udiv: no integer divider), simdgroup reductions, threadgroup tiles within 32 KB.
 

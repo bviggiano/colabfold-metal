@@ -1,5 +1,5 @@
-// Native AlphaFold 3 lineage on Metal: the stages' declarations (metal/af3/*.mm). cuda/af3 is the reading - the same
-// stages and arithmetic, its --fast path, on metal/core: GEMMs in half with float accumulation, attention on the core's
+// Native AlphaFold 3 lineage on Metal: the stages' declarations (af3/*.mm). cuda/af3 is the reading - the same
+// stages and arithmetic, its --fast path, on core/: GEMMs in half with float accumulation, attention on the core's
 // flash kernel, residual streams float32. One code path for every family; the bundle's dialect (trunk.dialect.*)
 // and its weights' presence choose the branches, as cuda/af3's do.
 #pragma once

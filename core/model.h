@@ -1,5 +1,5 @@
 // A model's weights and an input, by name: page bundles (manifest.json and its shards) decoded on the device, and a
-// featurised input directory (model.idx / model.bin, cuda/featurise's). One namespace for both - a bundle's tensors
+// featurised input directory (model.idx / model.bin, cpp/featurise's). One namespace for both - a bundle's tensors
 // under its prefix ("f/...", "c/..."), the input's as they are named, metadata as "meta/<key>".
 #pragma once
 #include "core.h"
@@ -34,7 +34,7 @@ class Model {
   // a resident tensor decoded to float16 into `out` (its n elements, in the bundle's own layout)
   void expand(const std::string& name, half* out);
   size_t residentBytes() const { return residentHeld; }
-  // a bundle through a WEIGHT WALK (cuda/featurise's af2_weights.h / af3_weights.h): the port's own tensors as `lines`
+  // a bundle through a WEIGHT WALK (cpp/featurise's af2_weights.h / af3_weights.h): the port's own tensors as `lines`
   // describe them - `b` a slice of a bundle tensor, `z` zeros, `c` literal values, `p` gathered parts (a strided view,
   // a product, integers, ones), `m` metadata - and with `deltaDir` the bundle read as a delta model's base (its
   // `addTo` tensors the base rounded to float16 plus the delta, `whole` the delta's, `absent` gone)

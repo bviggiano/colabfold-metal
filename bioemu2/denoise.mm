@@ -268,7 +268,7 @@ static void couplingSplit(const float* a, float* q, const float* cqc, const int*
 
 // ---------------------------------------------------------------- the conditioning, layers batched
 // Every layer's four adaLN MLPs - silu(LN(c) w + b) . cond_2 + bias - read the SAME rows (the call's cond), and only
-// LN's affine and the two linears are the layer's: so a group of layers' are one batched GEMM a kind (metal/core's
+// LN's affine and the two linears are the layer's: so a group of layers' are one batched GEMM a kind (core's
 // pointer-array batch, each layer's own weight - nothing stacked but the small vectors), where each was a 68-row GEMM
 // of its own (7% of the sampler in the profile). The fast arm's
 struct CondKind { const char* key; std::string (*prefix)(int); int rowsExtra; const char *l0, *l2; };
@@ -668,7 +668,7 @@ void denoise(const Denoiser& d, const float* x, float sigma, float* den, const f
   float* h = scratch<float>("be2.dn.h", RN * Hd);
   float* ah = scratch<float>("be2.dn.ah", pRT * Hd);
   // (wide: the two streams RAW, never normalised. 🔴 A PADDING atom's row grows past float16 - cuda/bioemu2 survives it
-  // because its half staging saturates; metal/core's rounds to inf, and an inf value meeting an attention weight of
+  // because its half staging saturates; core's rounds to inf, and an inf value meeting an attention weight of
   // exactly 0 is NaN. Kept in float, every row stays finite)
   linT(q, ro + "q_to_hidden/weight", h, RN, Ca, Hd, 0.f, 0, 0, true);
   linT(a, ro + "s_to_hidden/weight", ah, pRT, Dt, Hd, 0.f, 0, 0, true);

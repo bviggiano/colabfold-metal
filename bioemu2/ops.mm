@@ -1,4 +1,4 @@
-// metal/bioemu2's shared pieces: the bundle's weights, the GEMM on either layout, the vendor's SwiGLU transition, and
+// bioemu2's shared pieces: the bundle's weights, the GEMM on either layout, the vendor's SwiGLU transition, and
 // the pair track's two updates in AF3's layout (cuda/bioemu2/src/net.cuh and trunk.cuh's trimul are the reading).
 #include "bioemu2.h"
 #include <cmath>
@@ -158,7 +158,7 @@ void transition(const float* x, float* out, size_t rows, int C, const std::strin
   }
 }
 
-// ---------------------------------------------------------------- the pair track's fast arm (metal/ef2's)
+// ---------------------------------------------------------------- the pair track's fast arm (ef2's)
 // The pair stays FLOAT32 - its RMS is ~4.6e3 at 6MRR, where float16's step is 4 - and everything between is half: the
 // triangle a LayerNorm into half, one GEMM gating a and b into channel-major planes (gemmTriGate), their contraction and
 // centre norm (triContract), the output projection and the gate's GEMM adding into the pair (gemmGatedAddDual); the

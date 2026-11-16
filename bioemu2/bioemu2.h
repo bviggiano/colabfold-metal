@@ -1,5 +1,5 @@
-// Native BioEmu2 on Metal: the stages' declarations (metal/bioemu2/*.mm). cuda/bioemu2 is the reading - the same
-// stages and arithmetic, here on metal/core - and the weights are the PAGE'S int5 bundle (model-bioemu2-int5), so this
+// Native BioEmu2 on Metal: the stages' declarations (bioemu2/*.mm). cuda/bioemu2 is the reading - the same
+// stages and arithmetic, here on core/ - and the weights are the PAGE'S int5 bundle (model-bioemu2-int5), so this
 // port and webgpu/bioemu2 read the same numbers and tools/dump-bioemu2-webgpu.mjs is an oracle with the quantisation
 // cancelled (docs/BIOEMU2.md).
 //
@@ -62,7 +62,7 @@ void transition(const float* x, float* out, size_t rows, int C, const std::strin
                 int ldx = 0, const float* nextScale = nullptr, const float* nextOffset = nullptr,
                 const float* nextScale2 = nullptr, const float* nextOffset2 = nullptr);
 // ...on the fast arm, from an input already in half (an adaLN that wrote it so): no norm
-// (gate: out += gate[map(r)] fc3(...) - the adaLN-gated residual in fc3's epilogue where metal/core takes it, else fc3
+// (gate: out += gate[map(r)] fc3(...) - the adaLN-gated residual in fc3's epilogue where core/ takes it, else fc3
 // and be2_gated_add; gate rows ldg apart)
 void transitionHalf(const half* xh, float* out, size_t rows, int C, const std::string& p, bool residual,
                     const float* gate = nullptr, int ldg = 0, const int* map = nullptr, const float** deferH = nullptr,
@@ -113,7 +113,7 @@ void adaLn(float* x, float* y, size_t rows, int C, const float* alpha, const flo
            half* yh = nullptr, const float* resH = nullptr, const float* resGate = nullptr, int ldrg = 0);
 struct CondLayer { std::string p, att; bool windowed; int heads; };
 float* layerCond(const CondLayer& L, const float* c, int Rc, int Cc, int D, const char* name);
-// biasH: the token attention's bias in half, log2 units - the fast arm runs it on metal/core's flash attention
+// biasH: the token attention's bias in half, log2 units - the fast arm runs it on core's flash attention
 void condLayer(const CondLayer& L, float* x, int R, int D, const float* cond, const int* map, const float* bias, int perSample,
                const half* biasH = nullptr, const float* inResH = nullptr, const float* inResGate = nullptr, int inResLdg = 0,
                const float** outResH = nullptr, bool preNorm = false);
@@ -136,7 +136,7 @@ struct Denoiser {
   float* p = nullptr;          // [N, 128, 16] the windowed pair
   float* wbias = nullptr;      // [layers][NW, 4, 32, 128]
   float* tbias = nullptr;      // [layers][16, T, T] (the reference arm)
-  half* tbiasH = nullptr;      // [layers][16, T, T] in half, log2 units: metal/core's flash attention's (the fast arm)
+  half* tbiasH = nullptr;      // [layers][16, T, T] in half, log2 units: core's flash attention's (the fast arm)
   float* sc0 = nullptr;        // [T, 768] single_embed(LN [s_trunk | s_inputs]) (+ the lag's time embedding)
   float* a0 = nullptr;         // [T, 768] s_trunk_to_a(LN s_trunk)
   float dynGate = 0.f;         // the conditioning frame's gate (zero unconditioned)

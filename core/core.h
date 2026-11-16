@@ -1,8 +1,8 @@
 // LocalFold's native Metal core: the device, its memory, its kernels and its GEMM, which every native port
-// (metal/ef2, metal/af2, metal/af3) is written against.
+// (ef2/, af2/, af3/) is written against.
 //
 // Memory: every allocation is a shared MTLBuffer - Apple silicon's memory is the host's - and a device pointer is
-// its GPU address, so pointers carry offsets and live in kernel argument structs as they are (metal/core/args.h).
+// its GPU address, so pointers carry offsets and live in kernel argument structs as they are (core/args.h).
 // host() maps one back to the bytes. Order: one queue, one serial compute encoder at a time - dispatches run in the
 // order they are issued. A read on the host (download) waits for everything issued before it.
 #pragma once
@@ -57,7 +57,7 @@ template <class T> std::vector<T> download(const T* p, size_t n) { std::vector<T
 void sync();                                                      // everything issued so far, done
 
 // ---------------------------------------------------------------- kernels
-// The kernels' Metal source: the core's and the port's (metal/build.sh embeds them). Pipelines are made by name on
+// The kernels' Metal source: the core's and the port's (build.sh embeds them). Pipelines are made by name on
 // first use; a template's instance (the GEMM) is compiled with its declaration, and remembered for the next run.
 void setSource(const char* portName, const char* source);
 struct Grid { uint32_t x = 1, y = 1, z = 1; };
@@ -178,7 +178,7 @@ bool gemmOpmOut(const half* X, const half* W, half* pair, const float* bias, con
                 float lnEps = 1e-5f, half* lnOut2 = nullptr, const float* lnScale2 = nullptr, const float* lnOffset2 = nullptr,
                 bool after = false, int opmC = 128);
 void gemmSwiglu(const half* X, const half* Wpairs, half* gated, size_t rows, int in, int hidden, const float* bias = nullptr);
-// BioEmu2's coupling split (metal/bioemu2's couplingSplit): gemmSwiglu's product over the ATOM half of the row only, Xq Wq
+// BioEmu2's coupling split (bioemu2's couplingSplit): gemmSwiglu's product over the ATOM half of the row only, Xq Wq
 // (Wq: that half's rows of the blocks-of-8 weight), its epilogue (32768, a float tile) the whole row's pre-activations
 // u = inv (sa P[st] + sq Z + dq R[t]) + B[t] - stats [rows][8] (inv, da, dq, sq, mq, sa, st, t), P [.][2 hidden]
 // a sample-token row's product, QB [.][2][2 hidden] a conditioning row's R | B (R = Qq + (da / dq) Qa, the ratio a
@@ -214,7 +214,7 @@ struct Attention {
 };
 void attention(const Attention& a);
 
-// ---------------------------------------------------------------- common kernels (metal/core/common.metal)
+// ---------------------------------------------------------------- common kernels (core/common.metal)
 void layerNorm(const float* x, float* y, size_t rows, int C, const float* scale, const float* offset, float eps = 1e-5f,
                int ldx = 0, int ldy = 0);
 void layerNorm(const float* x, half* y, size_t rows, int C, const float* scale, const float* offset, float eps = 1e-5f,

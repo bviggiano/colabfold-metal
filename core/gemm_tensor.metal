@@ -1,7 +1,7 @@
-// metal/core's GEMM on the matrix units (Apple10, the M5's "neural accelerators"): Metal 4's tensor operations
+// core's GEMM on the matrix units (Apple10, the M5's "neural accelerators"): Metal 4's tensor operations
 // (MetalPerformancePrimitives' matmul2d), the same arguments and the same epilogues as gemm.metal's lf_gemm. Compiled
 // at Metal Shading Language 4.0 in a library of its own (core.mm: tensor instances) and chosen at run time - an older
-// GPU or OS keeps lf_gemm. (args.h is prepended by metal/build.sh)
+// GPU or OS keeps lf_gemm. (args.h is prepended by build.sh)
 //
 // The product is matmul2d's, into a cooperative tensor of the accumulator's type (half where EP bit 8 asks, as lf_gemm's
 // all-half instances accumulate, else float). A plain product - a bias, a ReLU, alpha 1 and beta 0, the output in the

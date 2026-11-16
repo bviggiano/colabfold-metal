@@ -1,4 +1,4 @@
-// The AlphaFold 3 lineage's kernel arguments (metal/core/args.h conventions: one declaration for the host and the
+// The AlphaFold 3 lineage's kernel arguments (core/args.h conventions: one declaration for the host and the
 // kernels). Pointers first, then 8-byte scalars, then 4-byte ones in pairs.
 #pragma once
 #include "args.h"

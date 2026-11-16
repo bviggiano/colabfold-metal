@@ -1,5 +1,5 @@
-// metal/core's kernels: copies and fills in stream order, the bundle decoder, LayerNorm, conversions, elementwise.
-// (args.h is prepended by metal/build.sh)
+// core's kernels: copies and fills in stream order, the bundle decoder, LayerNorm, conversions, elementwise.
+// (args.h is prepended by build.sh)
 #include <metal_stdlib>
 #include <metal_simdgroup>
 using namespace metal;

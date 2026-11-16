@@ -1,7 +1,7 @@
-// metal/core's GEMM: C = alpha op(A) op(B) (+ beta C) (+ bias) (relu / gelu), and its fused epilogues - the gated
+// core's GEMM: C = alpha op(A) op(B) (+ beta C) (+ bias) (relu / gelu), and its fused epilogues - the gated
 // residual, SwiGLU in blocks of 8 and the triangle's gate. Column-major in cuBLAS's sense; core.mm's gemm() is the
 // row-major view (A the weight, B the activations). Instantiated by name on first use (core.mm, gemmRun).
-// (args.h is prepended by metal/build.sh)
+// (args.h is prepended by build.sh)
 #include <metal_stdlib>
 #include <metal_simdgroup_matrix>
 using namespace metal;

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build the native Metal ports for this Mac:
 #
-#   bash metal/build.sh [ef2] [af2] [af3] [bioemu2] [rfd4p] [selftest]   ->  cf-<port>
+#   bash build.sh [ef2] [af2] [af3] [bioemu2] [rfd4p] [selftest]   ->  cf-<port>
 #
-# A port is metal/core (the device, memory, kernels, GEMM, weight loader) and its own directory's .mm/.cpp files,
-# linked with cuda/featurise's standalone object (the native featuriser, built by clang here). Kernels are Metal
-# source compiled at run time (the command-line tools have no offline Metal compiler): metal/core/args.h, the core's
+# A port is core/ (the device, memory, kernels, GEMM, weight loader) and its own directory's .mm/.cpp files,
+# linked with cpp/featurise's standalone object (the native featuriser, built by clang here). Kernels are Metal
+# source compiled at run time (the command-line tools have no offline Metal compiler): core/args.h, the core's
 # kernels and the port's are embedded as one string, the GEMM's as another.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -86,7 +86,7 @@ core_objs+=("$build/tensor-source.o")
 for port in "${ports[@]}"; do
   pdir="$here/$port"
   [ -d "$pdir" ] || { echo "no metal/$port" >&2; exit 1; }
-  # 🔴 A PORT MAY DERIVE HEADERS FROM ITS cuda/ TWIN, AT BUILD TIME AND ON EVERY BUILD. metal/rfd4p does: the
+  # 🔴 A PORT MAY DERIVE HEADERS FROM ITS cuda/ TWIN, AT BUILD TIME AND ON EVERY BUILD. rfd4p/ does: the
   # design metrics and the structure writer are host-only C++ that both ports must agree on to the byte, and the
   # file holding them includes one that carries CUDA kernels, so clang cannot read it directly. Its own derive.sh
   # says why that is extracted rather than copied into this port or moved out of cuda/ - and because it runs here
@@ -109,7 +109,7 @@ for port in "${ports[@]}"; do
   if [ -f "$pfeat" ]; then
     pobj="$build/$port-featurise.o"
     # 🔴 THE SHARED HEADERS COUNT TOO. This watched only the port's own featurise directory, and rfd4p's
-    # featuriser includes `cuda/featurise`'s json and zstd readers - so a fix in one of those left the object
+    # featuriser includes `cpp/featurise`'s json and zstd readers - so a fix in one of those left the object
     # untouched and the run reported the OLD message with the source plainly corrected. cuda/build.sh's own
     # comment says the same thing about a stamp that named five files.
     if [ ! -f "$pobj" ] || [ -n "$(find "$(dirname "$pfeat")" "$here/cpp/featurise" -newer "$pobj" \( -name '*.h' -o -name '*.inc' -o -name '*.cpp' \) | head -1)" ]; then
@@ -124,14 +124,14 @@ for port in "${ports[@]}"; do
     fi
     # (appended, not assigned: a port's own featuriser object above is part of this list too)
     # 🔴 AND EXPORTED, because the featurisers reach the decompressor through `dlsym` rather than a link-time
-    # reference (cuda/featurise/zstd.h says why) - so without this the symbols are in the binary and invisible
+    # reference (cpp/featurise/zstd.h says why) - so without this the symbols are in the binary and invisible
     # to it, and a `.cif.zst` input fails on a Mac with no system libzstd, which is every Mac.
     extra+=("$sobj" -Wl,-force_load,"$zstd_lib" -Wl,-export_dynamic)
   fi
-  # a port may read a generated header of its own model's conventions (metal/rfd4p includes
+  # a port may read a generated header of its own model's conventions (rfd4p/ includes
   # "rfd4p/featurise/tables.inc": the vocabulary and the atom37 masks derived from shared/rfd4p rather than typed).
   # By the DIRECTORY ABOVE and not the featurise directory itself, because `tables.inc` is a name two models use -
-  # cuda/featurise has its own, and putting both on the search path makes which one a port gets an accident of
+  # cpp/featurise has its own, and putting both on the search path makes which one a port gets an accident of
   # flag order. The include names its model.
   inc=(-I "$here/core" -I "$pdir" -I "$build" -I "$here/cpp/featurise" -I "$here/cpp")
   clang++ "${flags[@]}" $opt "${inc[@]}" -x objective-c++ "${srcs[@]}" "$build/$port-source.cpp" \

@@ -57,10 +57,10 @@ binary by `build.sh`; the GEMM's is `args.h + gemm.metal`, compiled per (types, 
 
 ## The website on this machine: `localfold serve`
 
-LocalFold's `localfold serve` (python/localfold/serve.py there, in its wheel) serves the website's own page on 127.0.0.1 and sends
-every fold to these ports instead of the browser's WebGPU - python/localfold/server.py and worker.py, the same
+LocalFold's `localfold serve` (LocalFold's python/localfold/serve.py there, in its wheel) serves the website's own page on 127.0.0.1 and sends
+every fold to these ports instead of the browser's WebGPU - LocalFold's python/localfold/server.py and worker.py, the same
 broker and worker Colab's runtime runs, driving these ports here and colabfold-cuda's on NVIDIA. From a LocalFold checkout:
-`python3 python/localfold/server.py --native --local --open`. The page says where it folds ("Local server · Apple M2 ·
+`python3 LocalFold's python/localfold/server.py --native --local --open`. The page says where it folds ("Local server · Apple M2 ·
 Metal"); its link is plain, with no token - it is this machine's own server on loopback.
 
 `python3 tools/check-native-worker.py --offline --no-af3` (`npm run test:native`) holds it here: every case of the
@@ -120,7 +120,8 @@ at 25), and takes the flags; `--update=euler` is its sampler before. The baselin
 steps). ef2/ takes the same three flags; its default stays biohub's Euler.
 
 The AF3 trunk's pair after one pass agreed with the translated port's at relRMS 8.5e-4 (single 5.6e-4) on the first
-build. `LOCALFOLD_SAVE_SEAMS=<dir>` writes AF3's stage outputs as `.f32` files for exactly that kind of comparison.
+build. (The seam hook that wrote AF3's stage outputs as `.f32` files for that comparison was removed in the
+2026-11-16 cleanup.)
 
 chai-1's ESM2 3B tower (`af3/esm2.mm`) keeps its int8 matrices resident as their codes, read where they lie in
 the mapped blob and expanded to half a GEMM at a time: the whole chai-1 fold peaks at 1.4 GB.
@@ -129,7 +130,7 @@ the mapped blob and expanded to half a GEMM at a time: the whole chai-1 fold pea
 
 It folds here: the parcae recycle (`trunk.mm`, cuda/ef2's), ESM-C 6B kept RESIDENT as the page's own quantised codes
 and expanded a matrix at a time (`Model::loadBundle`'s `resident`, `Model::expand`; any tower whose float16 would pass
-4 GB, `LOCALFOLD_TOWER_RESIDENT=1` forces it), and the language model's pair in float where the tower's states are
+4 GB), and the language model's pair in float where the tower's states are
 large (`tower.mm`: 6B's reach |a| 160-190, and a * a passed half's range - a NaN pair; 600M's and 300M's reach 29-50 and
 keep their half path byte for byte). Built from biohub's own MIT checkpoints, nothing else:
 
@@ -228,8 +229,9 @@ On an M5 (8-core GPU, macOS 26.6), warm, the matrix units on (gemm_tensor.metal)
 epilogues, the bundle decoder's and the MSA kernels' indices in 32 bits, the diffusion's conditioning batched over
 noise levels; LocalFold's docs/M5-HANDOFF.md's last sections have each step's numbers and what lost.)
 
-Profile any fold with `LOCALFOLD_PROFILE=1` (every labelled dispatch its own command buffer: an upper bound, good for
-proportions) and AF3's denoiser by stage with `AF3_STAGES=1` (a sync between stages: real time).
+Profile any fold with `--profile` (every labelled dispatch its own command buffer: an upper bound, good for
+proportions) and AF3's denoiser by stage with `--stages` (a sync between stages: real time). `--mem` prints each
+stage's device-memory peak, what was held at it, and the fit check's estimate.
 
 What won, natively:
 
@@ -237,8 +239,8 @@ What won, natively:
   ragged tile runs the GEMM's bounds-checked staging and scalar stores: 0.31 against 0.22 ms on 768 x 3072. The
   transformer 33.7 -> 22.6 ms a step at 68 tokens; the padding rows compute values nobody reads.
 - **The atom attention on simdgroup matrices** (`af3_atom_attention_mma`: 32 queries against 128 keys a threadgroup,
-  the softmax in registers): the encoder and decoder 3.4 -> 1.8 ms a step each. `AF3_SCALAR_ATOM_ATTENTION=1` is the
-  control.
+  the softmax in registers): the encoder and decoder 3.4 -> 1.8 ms a step each. The scalar kernel stays for shapes the
+  MMA form does not fit; its forcing switch went in the 2026-11-16 cleanup.
 - **Every attention on one flash kernel** (`core/common.metal`, heads 8-64 wide): the grid attention's column
   direction, AF2's MSA column and ending-node attentions, ESMFold2's diffusion - read ACROSS a tensor's leading axis
   through strides, so nothing is transposed. 1.22 TFLOP/s at D 32 on the M2 (0.15 before its loops were unrolled).
@@ -247,7 +249,7 @@ What won, natively:
 
 - **LayerNorm's row array sized to the row** (`lf_layernorm4_<V>`, `lf_center_norm_<NK>`): one sized for the widest row
   took a 128-channel row's occupancy - 42.6 against 83.5 GB/s on 68121 x 128 (`cf-bench ln`), the trunk 6-7% at
-  261 tokens. `LOCALFOLD_LN_WIDE=1` is the control.
+  261 tokens. (The wide control arm was removed in the 2026-11-16 cleanup.)
 
 What was tried and **lost**, so nobody repeats it blind:
 
@@ -280,7 +282,8 @@ the same idle and the same bytes out), so it is the round trip and the GPU's res
 is a kernel now (`af3_rigid_align`, a sample a threadgroup: centroids, covariance, and the rotation as the leading
 eigenvector of Horn's 4 x 4 quaternion matrix by Jacobi - nothing squared, so float is enough: within 1e-5 of the
 coordinates' scale of rigid.cuh's float64 Kabsch over 4000 random cases, 3 to 3000 atoms, noise 0.01 to 2560 A).
-`LOCALFOLD_RIGID_HOST=1` is the control. Boltz-2, 200 steps, host against kernel, interleaved three times:
+The host arm was the control until the 2026-11-16 cleanup removed it. Boltz-2, 200 steps, host against kernel,
+interleaved three times:
 
 | tokens | M5 diffusion ms | M5 fold ms | M2 diffusion ms |
 |---:|---|---|---|
@@ -296,10 +299,10 @@ by 0.04 A rms at 32 residues and 1.7 A at 255 between the two arms. ESMFold2's s
 its whole step is host-driven (the noise is the host's seeded stream) and it runs 11 steps, so it was left.
 
 **And what the same pass ruled out on the M5 (Boltz-2, 5CAJ's 255 residues, whole folds interleaved).** No forced
-`LOCALFOLD_GEMM_TILE` beats the launcher's choice at 64, 128 or 255 tokens (32x128 is level within drift; every other
-tile loses 2-60%), and no `LOCALFOLD_ATTN_TILE` either. The diffusion's large products are at 10.5-10.6 TFLOP/s in
+GEMM tile beats the launcher's choice at 64, 128 or 255 tokens (32x128 is level within drift; every other
+tile loses 2-60%), and no forced attention tile either (both forcing switches went in the 2026-11-16 cleanup). The diffusion's large products are at 10.5-10.6 TFLOP/s in
 place. What is left of a step at 255 tokens is its small dispatches - two `af3_ada_ln_768` a block cost 17 us each by
-`LOCALFOLD_DUP` (4.3% of the diffusion), and a second attention dispatch costs 3 us, so attention is starved rather
+dispatching each twice (4.3% of the diffusion), and a second attention dispatch costs 3 us, so attention is starved rather
 than slow. 🔴 **A SHORT FOLD'S DIFFUSION IS BOUND BY READING ITS WEIGHTS, NOT BY ARITHMETIC OR DISPATCH COUNT.** A
 transformer block's five products read 15.3 MB of half weights, 368 MB a step, and up to 64 rows a product takes the
 time its weight matrix takes to arrive: `cf-bench 3072 32 768` (3000 reps) is 0.033 ms, 4.7 MB at ~140 GB/s, and
@@ -309,7 +312,7 @@ duplicates cost the same - a second swiglu 34 us, a second up-gate 17 us - so ~2
 traffic that no tile changes. Switching kernels is not a cost: a no-op dispatch of another pipeline before each
 duplicate adds 1.5-2.3 us. 🔴 And the per-dispatch profile over-reads small dispatches by ~5 us each (a command buffer
 apiece): its sum at 32 tokens is 1373 ms where the unprofiled diffusion is 1146, and `af3_ada_ln_768` reads 13 us
-there against 3.4 us by `LOCALFOLD_DUP`. Rank small kernels by the duplicate, not the profile.
+there against 3.4 us by the duplicate. Rank small kernels by the duplicate, not the profile.
 
 🔴 **EVERY ALLOCATION WAITED FOR THE GPU, BECAUSE A COUNTER WRAPPED (found 2026-11-14 on ESMFold2, fixed in core).**
 `release()` added a buried buffer's allocation SIZE to `buried` and `bury()` subtracted the buffer's LENGTH, 64 KB
@@ -327,7 +330,7 @@ tokens, `cmp`), the same peak. Each wait is the round trip above. Whole process,
 | Boltz-2, 128 | 3.21-3.28 -> 3.06-3.11 s | |
 | Boltz-2, 255 | 8.06-8.26 -> 7.89-8.01 s | |
 
-🔴 The graveyard now really holds up to its 128 MB (`LOCALFOLD_BURIED_MB`) before a wait where it held next to
+🔴 The graveyard now really holds up to its 128 MB before a wait where it held next to
 nothing, and the fit check's factors were measured with the wait on every allocation: the peaks above did not move,
 but a fold at the very edge of memory has not been re-measured.
 
@@ -380,7 +383,7 @@ confidence head builds its own. The pair recycles in place (its recycle term pro
 only its own normalised row): a copy of it and an f32 term were two pairs more, 1.1 GB at 1044 tokens. (From cuda/af3's
 big-input work on `opus-55-opt`, whose pair stays bf16 past the trunk; its launch fusions were measured here and lost.)
 
-**Where the matrix units run, the trunks' residual streams are half** (`LOCALFOLD_HALF_PAIR=0` the control): AF3's
+**Where the matrix units run, the trunks' residual streams are half** (the float control arm removed in the 2026-11-16 cleanup): AF3's
 pairformer stack, AF2's whole evoformer (the MSA, the extra MSA and the pair) and ESMFold2's folding blocks each take a
 half copy on entry and hand float back on exit, so every stage outside them is unchanged. Every residual is summed in
 float and rounded once on its store (saturating at 65504; the largest values seen are ~13000, openbind0's pair); every
@@ -389,8 +392,8 @@ norm reads the stored half values. The updates' last GEMMs are bandwidth-bound o
 given back while a stack runs on the half one (below). bf16 was 3-15 A off on the low-confidence
 folds where half sat at the f32 noise floor; LocalFold's docs/M5-HANDOFF.md has the numbers.
 
-**The triangle's contraction is stored in half too, scaled by 2^-10** (`halfProductScale`, `LOCALFOLD_HALF_PROD=0` the
-control): the float product is a pair update's largest write and the centre LayerNorm's whole read, and the norm is
+**The triangle's contraction is stored in half too, scaled by 2^-10** (`halfProductScale`; its unscaled
+control removed in the 2026-11-16 cleanup): the float product is a pair update's largest write and the centre LayerNorm's whole read, and the norm is
 scale-free (its epsilon scaled to match). Seen per update at rms 4 to 97,000 and peaks of 2.5e6 (IntelliFold-2, 5CAJ),
 so the scale keeps the smallest in half's full precision and the peak 27x under 65504 (the store saturates past it).
 Per pass the contraction is 16-18% faster and the norm 10-18% (AF3: 80 -> 67 and 64 -> 54 ms; ESMFold2: 226 -> 185 and
@@ -398,8 +401,8 @@ Per pass the contraction is 16-18% faster and the norm 10-18% (AF3: 80 -> 67 and
 
 🔴 **A RELEASED BUFFER IS STILL RESIDENT UNTIL THE WORK ISSUED BEFORE IT IS DONE**, and the host runs far ahead of the
 GPU: a 522-token trunk pass held 0.9 GB of released buffers beside its own 1.9, invisible to the allocation count and
-exactly the gap to the process footprint. Past 128 MB of them (`LOCALFOLD_BURIED_MB`) the allocator waits for the GPU
-instead - no measurable cost (5CAJ self-template 31.7 / 31.9 s against 31.8 / 41.0 without). `AF3_MEM=1` prints both
+exactly the gap to the process footprint. Past 128 MB of them the allocator waits for the GPU
+instead - no measurable cost (5CAJ self-template 31.7 / 31.9 s against 31.8 / 41.0 without). `--mem` prints both
 peaks and the scratch by name.
 
 | peak | before | now |
@@ -415,15 +418,15 @@ lessons are LocalFold's docs/CUDA-TO-METAL.md on `opus-55-opt`). A port names it
 nested - live around another's turn; a buffer of 32 MB or more aliases a slot no buffer of its own family, or of a
 nested one, holds. AF3's MSA stack shares the pair track's slots; AF2's block modules (attentions, triangle
 multiplications, outer product, transitions) are families of their own, so its evoformer holds its largest module's
-scratch rather than the sum. `LOCALFOLD_SCRIBBLE=1` fills every slot with NaN bytes at each change of family, and a fold
-must stay byte-identical to `LOCALFOLD_SHARED_SCRATCH=0`'s, at 32 MB and at `LOCALFOLD_SHARED_MIN=65536` (a long fold's
-sizes); `LOCALFOLD_SHARED_SKIP=<family>` bisects a failure. It found two, both cuda's: AF2's outer-product mask norm,
+scratch rather than the sum. A scribble arm filled every slot with NaN bytes at each change of family, and a fold had to stay byte-identical to
+one with no shared scratch, at 32 MB and at a 64 KB slot minimum (a long fold's sizes). That proof was removed with the
+other debug hooks in the 2026-11-16 cleanup; a future change to shared scratch wants it back as a selftest. It found two, both cuda's: AF2's outer-product mask norm,
 written once a stack and read by every block after (in no family now), and the triangle's planes' padding zeroed once
 and remembered by pointer, in AF2 and ESMFold2 (`padZero` every call, as AF3's pair track did). Every AF3 gate case and
 four AF2 inputs pass it. **Where the stacks run half, the float pair is given back while they run** (AF3's pairformer
 and confidence head, AF2's evoformer with its MSAs, ESMFold2's trunk), AF2's recycled pair is normalised in place, the
 triangles' centre norm and gated value are written over their planes, and each confidence head gives the pair track's
-scratch back before its heads. `LOCALFOLD_PEAK=1` prints each stage's peak and what was held at it.
+scratch back before its heads. `--mem` prints each stage's peak and what was held at it.
 
 **The triangle's middle in one buffer, and attention's q|k|v|g a block at a time** (the second round, same day). Core's
 `triContract`: the gate GEMM writes a and b interleaved by channel, and the contraction runs a quarter of the channels
@@ -435,7 +438,7 @@ batch rows at a time, the blocks balanced (1.1 GB for the whole pair at 1044; be
 its structure module and heads back at the start of each next pass: kept, the next evoformer's buffers landed in the
 slots they had grown. All bit-identical to before on every input compared (AF3 and AF2 at 522 and 1044 tokens, ESMFold2
 at 1044), and level in time (interleaved: AF2 522 22.24 / 22.41 s, 1044 127.9 / 128.2 s warm; ESMFold2 1044 67.85 / 67.80
-s). `LOCALFOLD_TRI_BLOCKS=1` and `LOCALFOLD_QKVG_MB=0` are the controls.
+s). (Their control arms went in the 2026-11-16 cleanup.)
 
 | peak at 1,044 tokens (5CAJ x4, each templated; ESMFold2 untemplated) | before | now |
 |---|---:|---:|
@@ -451,7 +454,7 @@ float, as on an M2), AF2 4.7, ESMFold2 4.2 (5.3; 3.7 since 2026-10-19, each pair
 2.2 (AF2); OpenDDE's structural stage, asked before the trunk, 6 per byte of its structural f32 pair (measured on
 the M2 at 544 residues, 1,040 structural tokens, where the trunk's estimate alone read 3.66 GB of an 11.08 GB peak). The estimates sit 1-3% over the peaks they were fitted to; below ~600 tokens a fold's fixed costs dominate and
 they can read 5-10% under, which decides nothing there. On this M5 the longest folds are about AF3 2,100 tokens, AF2
-2,250 residues, ESMFold2 1,690 (before this round 1,900, 1,850 and 1,620). `LOCALFOLD_NO_FOLD_FITS=1` folds anyway; a `--serve` process
+2,250 residues, ESMFold2 1,690 (before this round 1,900, 1,850 and 1,620). A fold that does not fit is refused, and a `--serve` process
 answers the job with the refusal and stays up.
 
 ## Traps, each paid for

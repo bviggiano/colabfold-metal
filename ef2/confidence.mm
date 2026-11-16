@@ -6,7 +6,7 @@
 //   PAE = E[bin] over [0, 32] of z @ pae;  pTM / ipTM from the PAE logits
 // Its own projections stay float32 and multiply in float (their f16 rounding cost 5CAJ's pLDDT 16 points on the
 // translated port); its four pair blocks are the trunk's, in half.
-#include "ptm.h"   // (cuda/featurise/ptm.h: AF3's chain-level scores, every port's definition)
+#include "ptm.h"   // (cpp/featurise/ptm.h: AF3's chain-level scores, every port's definition)
 #include "ef2.h"
 #include <cmath>
 

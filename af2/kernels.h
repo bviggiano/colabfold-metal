@@ -1,4 +1,4 @@
-// AlphaFold 2's kernel arguments (metal/core/args.h conventions: one declaration for the host and the kernels)
+// AlphaFold 2's kernel arguments (core/args.h conventions: one declaration for the host and the kernels)
 #pragma once
 #include "args.h"
 

@@ -1,4 +1,4 @@
-// BioEmu2's kernel arguments (metal/core/args.h conventions: one declaration for the host and the kernels)
+// BioEmu2's kernel arguments (core/args.h conventions: one declaration for the host and the kernels)
 #pragma once
 #include "args.h"
 
@@ -93,7 +93,7 @@ struct Be2SymmetriseArgs { CP(float) z; DP(float) zs; uint T, C; };
 struct Be2ContactArgs { CP(float) logits; DP(float) out; u64 pairs; uint bins, near; };
 struct Be2TokenBiasArgs { CP(float) proj; DP(float) out; uint T, H; DP(half) outh; float mul; uint layers; };
                                                     // [layers][pairs][H] -> [layers][H][pairs] (outh: in half, times mul - log2 e)
-// the pair track's fast weights (metal/ef2's): the triangle's projection and gate [C][2C] (a, b interleaved by channel) as
+// the pair track's fast weights (ef2's): the triangle's projection and gate [C][2C] (a, b interleaved by channel) as
 // gemmTriGate's one weight [C][4C], channel c's (pa ga pb gb) in blocks of 8; AF3's blocked transition1 [C][2I] as
 // gemmSwiglu's blocks of 8, the value half / S
 struct Be2TriGateWArgs { CP(half) proj; CP(half) gate; DP(half) out; uint rows, C, quarters, pad0; };

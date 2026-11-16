@@ -1,6 +1,6 @@
 """The Metal GEMM speed gate: cf-bench's plain and extended-epilogue GEMMs as shipped, held to this chip's own times.
 
-    python3 metal/bench/gate.py [--write] [--bench=<another build's cf-bench>]
+    python3 bench/gate.py [--write] [--bench=<another build's cf-bench>]
 
 The answer gates (metal/<port>/gate.py) cannot see a kernel getting slower - the answers never move. 5646656b made
 every lf_gemm 15x slower on the M2 and 0de9becb's extended instance 1.7x, and both passed every gate on the M5, whose
@@ -13,7 +13,7 @@ extended epilogue) is lf_gemm's extended instance on the M3/M4, the matrix units
 whose extended epilogues are off. (Until the knob cleanup the bench forced lf_gemm on an M5 through
 LOCALFOLD_GEMM_TENSOR=0 and the extended instance on every chip through an EP bit; it measures what ships now, so the
 M5's baseline was re-recorded and the M2's keeps only its plain shapes.) Each shape three times, the best of the three medians kept (a drifting clock moves the slow runs, not the fast one).
-Baselines: metal/bench/bench-baseline.<chip>-<GPU cores>c.json - speed differs between an M5 and an M5 Pro, so unlike
+Baselines: bench/bench-baseline.<chip>-<GPU cores>c.json - speed differs between an M5 and an M5 Pro, so unlike
 the answer gates a chip without its own file is not held to anyone's: it prints NEW, and --write records it.
 """
 import json
@@ -56,7 +56,7 @@ def main():
     # (--bench= times another build against this checkout's baseline: a commit's bench, to see the gate catch it)
     bench = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--bench=")), BENCH)
     if not os.path.exists(bench):
-        sys.exit(f"no {bench}: bash metal/build.sh bench")
+        sys.exit(f"no {bench}: bash build.sh bench")
     path = os.path.join(HERE, f"bench-baseline.{chip()}-{gpu_cores()}c.json")
     base = json.load(open(path)) if os.path.exists(path) else {}
     measured, failures = {}, 0

@@ -1,5 +1,5 @@
 // A job's pocket and contact constraints on Metal, as cuda/af3/src/constraints.cuh does them on CUDA: each site's
-// per-pair term as a table of a few rows and each pair's row in it (cuda/featurise/constraints.h, built on the host from
+// per-pair term as a table of a few rows and each pair's row in it (cpp/featurise/constraints.h, built on the host from
 // the site's own weights and the batch the featuriser exported), ADDED to a pair after the kernels that build it - so a
 // fold without constraints is the one it was. boltz2's two sites already add the unspecified constant to every pair;
 // their table is the term MINUS it.
@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 #include "af3.h"
-#include "constraints.h"   // (cuda/featurise/constraints.h: on the include path, beside af3_weights.h)
+#include "constraints.h"   // (cpp/featurise/constraints.h: on the include path, beside af3_weights.h)
 
 struct ConstraintTableHost { const float* key = nullptr; lf::ContactTable t; };
 

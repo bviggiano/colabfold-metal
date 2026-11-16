@@ -93,7 +93,7 @@ void tokenLayer(int layer, float* s, Z z, const float* c, const half* cH, const 
     rmsNorm(xa, nodeN, n, D, M.f("w/" + MHA + "node_norm.weight"));
   }
 
-  // 🔴 ONE PACKED [n][4 D] BUFFER UNDER `--f16`, BECAUSE THAT IS WHAT metal/core's FLASH ATTENTION READS AND
+  // 🔴 ONE PACKED [n][4 D] BUFFER UNDER `--f16`, BECAUSE THAT IS WHAT core's FLASH ATTENTION READS AND
   // THE PACKING IS FREE. It wants q | k | v | gate at 0, W, 2W, 3W of each position's row with W = heads *
   // dimHead, which here IS D - so `to_qkv`'s three contiguous output blocks ARE q | k | v in that layout, and
   // all the change takes is an output row stride of 4 D and the gate's own product written at 3 D. No repacking
@@ -185,9 +185,9 @@ void tokenLayer(int layer, float* s, Z z, const float* c, const half* cH, const 
   float* ctx = HALF ? nullptr : scratch<float>("tl.ctx", (size_t)n * D);
   half* ctxH = HALF ? scratch<half>("tl.ctxH", (size_t)n * D) : nullptr;
   if (HALF) {
-    // 🔴 metal/core's FLASH ATTENTION, ON THE MATRIX UNITS, WHERE THIS PORT HAD ITS OWN SCALAR KERNEL. One
+    // 🔴 core's FLASH ATTENTION, ON THE MATRIX UNITS, WHERE THIS PORT HAD ITS OWN SCALAR KERNEL. One
     // simdgroup a query and a Kahan dot product a key is a correct softmax and nowhere near the machine: at 165
-    // tokens, 12 heads of 64, measured through `metal/bench attn` with its arms interleaved, core's kernel is
+    // tokens, 12 heads of 64, measured through `bench/ attn` with its arms interleaved, core's kernel is
     // 0.108 ms against this port's 0.571 - 5.3x - and the attention is 6.4% of a sampler step. The bias has to
     // be head-major and in log2 units for it, which the projection above writes directly.
     Attention A{};
@@ -261,7 +261,7 @@ void tokenLayer(int layer, float* s, Z z, const float* c, const half* cH, const 
 // 🔴 AND IT HOLDS THE WHOLE PAIR TENSOR AT ONCE, which is what webgpu/rfd4p/trunk.js's `chunkPlan` exists not to
 // do: T * n^2 floats is 3 MB at n = 54 and 369 MB at n = 600, times the five buffers here. The slicing goes in
 // when a length needs it, with the bound measured on this machine rather than copied from the page's.
-// `znPre`: the input's LayerNorm, already written by whatever produced `z` (metal/core's gated add can emit the
+// `znPre`: the input's LayerNorm, already written by whatever produced `z` (core's gated add can emit the
 // next norm as part of its epilogue). `nextScale`/`nextOffset`/`nextOut`: the norm THIS triangle's gated add
 // should emit for whatever reads `z` next - returns true where it did, and the caller then skips that norm.
 // 🔴 TWO OF A PAIR UPDATE'S THREE LayerNorms ARE SOMEBODY ELSE'S EPILOGUE: the outgoing triangle's add produces
@@ -323,7 +323,7 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
     // 🔴 THE PROJECTION AND THE GATE IN ONE DISPATCH, which is the one fewer-passes win this stage had left.
     // The two-step form writes four pair-sized planes and reads all four back to write two: 139.5 MB a call at
     // 165 tokens against the 27.9 MB the fused form writes, and the gate alone was 8.83 ms of a 115 ms step -
-    // 7.6% of a whole design, measured by skipping its dispatch. metal/core's `gemmTriGate` is that epilogue
+    // 7.6% of a whole design, measured by skipping its dispatch. core's `gemmTriGate` is that epilogue
     // (it is what af3's and bioemu2's triangles run) and the only thing that had kept this port out of it was a
     // host wrapper setting the contraction's depth from the channel count; it takes an input width now, so
     // 384 in and 256 out goes through. The two-step form below is what the bias, `--f32` and a device without the
@@ -335,7 +335,7 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
     if (HALF && !anyBias && triQuartersApply(T)) {
       // 🔴 AND ROW-BLOCKING THIS GEMM IS WORTH 10.8% STANDALONE AND **ZERO** HERE, which is the measurement
       // that closes the biggest item in a step rather than a change to it. Its rate on this M5 is not flat in
-      // the row count: standalone on the shape itself (the bench of the time, `metal/bench 1024 <rows> 384` with its numeric arms `0,1000000`, since replaced by named ones) 4050 rows run
+      // the row count: standalone on the shape itself (the bench of the time, `bench/ 1024 <rows> 384` with its numeric arms `0,1000000`, since replaced by named ones) 4050 rows run
       // at 11.10 TFLOP/s, 8100 at 11.82, 10800 at 11.88, 16200 at 10.34 and the whole 32400 at 10.57 - so one
       // call over every pair looks like it leaves 11% on the table, and interleaved it really does: three
       // rounds of 2.406/2.403/2.401 ms whole against 2.145/2.139/2.148 for 3 x 10800, **+10.8/+11.0/+10.5%**.
@@ -393,7 +393,7 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
     g.label = outgoing ? "tri-out" : "tri-in";
     gemm(g);
 
-    // 🔴 THE CENTRE NORM TRANSPOSES AND NORMALISES IN ONE PASS - metal/core's own kernel, written for exactly
+    // 🔴 THE CENTRE NORM TRANSPOSES AND NORMALISES IN ONE PASS - core's own kernel, written for exactly
     // this seam: a channel-major product in, pair rows of half out. It replaces a gather of 17 MB and a
     // LayerNorm over it.
     half* xn = scratch<half>("tri.xnH", nn * T);
@@ -401,13 +401,13 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
 
     half* proj = scratch<half>("tri.projH", nn * P);
     linH(xn, prefix + ".linear_z.weight", proj, nn, T, P, opt(prefix + ".linear_z.bias"));
-    // 🔴 THE GATE, THE PRODUCT AND THE RESIDUAL IN ONE GEMM - metal/core's own fused epilogue, which is exactly
+    // 🔴 THE GATE, THE PRODUCT AND THE RESIDUAL IN ONE GEMM - core's own fused epilogue, which is exactly
     // this network's triangle tail: `pair += aux * sigmoid(X W)`. It replaces a [n*n][384] GEMM for the gate and
     // a pass over the pair track to apply it (that pass alone was 9.2% of a step, reading and writing 103 MB a
     // call). The weight goes in as [in][out], which this checkpoint does not store, so a transposed half copy is
     // derived ONCE - 294 KB against the 25 MB a call it saves.
     // 🔴 ITS RETURN VALUE IS NOT "DID IT RUN". `gemmGatedAdd` hands back whether it also emitted the NEXT
-    // LayerNorm (metal/core's `Gemm::lnOut`), and reading it as a fallback flag ran the gate twice - the product
+    // LayerNorm (core's `Gemm::lnOut`), and reading it as a fallback flag ran the gate twice - the product
     // applied once by the GEMM and once by the pass that was meant to replace it. It read 2.4e-2 against the
     // reference and took longer than what it replaced, which is a useful shape of bug: a fallback that fires
     // when nothing failed. The call always runs; off the matrix units it is lf_gemm's extended instance, which

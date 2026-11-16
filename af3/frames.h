@@ -1,4 +1,4 @@
-// AlphaFold 3's pTM conventions, read off this port's batch - the definitions are cuda/featurise/ptm.h's, every port's
+// AlphaFold 3's pTM conventions, read off this port's batch - the definitions are cpp/featurise/ptm.h's, every port's
 // (cuda/af3/src/frames.cuh is the CUDA twin). Reported by Yeqing Lin: the chain-level scores were reduced from the
 // GLOBAL TM term (d0 from every token) where AF3 reduces chain_pair_iptm - and chain_ptm, its diagonal - from its
 // INTERFACE term (d0 from the pair's own chains); and pTM's anchors are AF3's tokens with frames (pae_single_mask).

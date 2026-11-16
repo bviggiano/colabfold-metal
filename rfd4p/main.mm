@@ -1,6 +1,6 @@
 // RFD4-Proteina on Metal: a job file in, a design out, in one process with no JavaScript.
 //
-//   bash metal/build.sh rfd4p
+//   bash build.sh rfd4p
 //   ./cf-rfd4p --job=<spec.json> [--bundle=model-rfd4p-int8] [--out=design.pdb|.cif]   (no bundle: fetched)
 //       [--designs=N] [--seed=N] [--exact]
 //
@@ -35,7 +35,7 @@
 // featurisation, the weight load and the trajectory comparison - a second or so, identical in both arms - so
 // it UNDERSTATES the generation's own gain rather than flattering it.
 // 🔴 ONE SAMPLER STEP AT 165 TOKENS IS **108.7 ms** AND EVERY ITEM LEFT IN IT IS AT A MEASURED CEILING. This
-// round took three: metal/core's flash attention for this port's own scalar kernel (4.4%), the triangle's gate
+// round took three: core's flash attention for this port's own scalar kernel (4.4%), the triangle's gate
 // fused into its projection through `gemmTriGate` (5.2%), and the pair bias's norm folded into its weight
 // (0.9%). What remains, with what each is against: the fused triangle gate 25.0% (the matrix units' 12.22
 // TFLOP/s, which the plain projection already reached at 97%), the gated add 15.7% (106% of
@@ -55,9 +55,9 @@
 // into the GEMM that writes the track; the four projections batched into one; every layer's adaLN conditioning
 // precomputed in a single GEMM, since none of it depends on the activations; and a pair row's index taken from
 // its threadgroup rather than from a software integer division a thread.
-// 🔴 AND THE ATTENTION IS metal/core's FLASH KERNEL NOW, ON THE MATRIX UNITS. This port had its own scalar one
+// 🔴 AND THE ATTENTION IS core's FLASH KERNEL NOW, ON THE MATRIX UNITS. This port had its own scalar one
 // - a simdgroup a query, a Kahan dot product a key - which is a correct softmax and nowhere near the machine:
-// at 165 tokens with 12 heads of 64, through `metal/bench attn` with its arms interleaved, core's is **0.108 ms
+// at 165 tokens with 12 heads of 64, through `bench/ attn` with its arms interleaved, core's is **0.108 ms
 // against 0.571**. The packing is free, because core wants q | k | v | gate at 0, W, 2W, 3W of each position's
 // row with W = heads * dimHead, and W IS the token width here - so `to_qkv`'s three contiguous output blocks
 // already ARE q | k | v, and all it takes is an output row stride of 4 D with the gate's own product written at
@@ -74,9 +74,9 @@
 // be interleaved to see at all because this laptop's clock drifts 9% upward over the eight runs. It costs
 // 0.009 A RMS on the design (worst 0.071, every atom matched), and `--f32` keeps the scalar kernel.
 // 🔴 AND WHAT IS LEFT IS AT THE ROOFLINE, WHICH IS THE ANSWER TO "WHAT NEXT" AND NOT AN EXCUSE. Measured on
-// this M5: the matrix units reach **12.22 TFLOP/s** on the projection's own shape (`metal/bench 1024 27225 384
+// this M5: the matrix units reach **12.22 TFLOP/s** on the projection's own shape (`bench/ 1024 27225 384
 // 0,1000000`, the bench's numeric arms of the time - and 3.03 without them, so a kernel off the matrix units is the thing to look for), and a copy
-// reaches **131 GB/s** (`metal/bench bw 256`). Against those two numbers, the four kernels that are 54% of a
+// reaches **131 GB/s** (`bench/ bw 256`). Against those two numbers, the four kernels that are 54% of a
 // step at 165 tokens:
 //
 //   kernel                  ms    GFLOP     MB   floor   of roofline
@@ -89,7 +89,7 @@
 // which is why one row reads over 100%.) `tri_ab_hm` moves its 1171 MB at **133 GB/s**, i.e. at the copy
 // ceiling: it is a gate and a transpose of four pair-sized planes and there is nothing in it to speed up.
 // 🔴 AND THAT TABLE'S DENOMINATOR IS OPTIMISTIC: 12.22 TFLOP/s DOES NOT REPRODUCE, which makes every row
-// above read lower than it should. Re-measured on the projection's own shapes (`metal/bench 1024 <rows> 384
+// above read lower than it should. Re-measured on the projection's own shapes (`bench/ 1024 <rows> 384
 // 0,1000000`, the numeric arms of the time): **10.53 TFLOP/s at 27225 rows** (the shape the 12.22 was taken on), 10.67 at 32400 and 11.90
 // at 10000. So the ceiling is shape- and thermal-dependent and the honest reading of the table is that these
 // kernels are AT it rather than 94-97% of it. Nothing in the table changes direction; the margin shrinks.
@@ -383,7 +383,7 @@
 //
 // 🔴 AND THE ONE WORTH TAKING WAS THE TRIANGLE'S GATE INTO ITS PROJECTION, WHICH IS TAKEN: **5.2%**. The
 // two-step form wrote four pair-sized planes and read all four back to write two - 139.5 MB a call at 165
-// tokens against the 27.9 MB the fused form writes - and metal/core already had the epilogue, because
+// tokens against the 27.9 MB the fused form writes - and core/ already had the epilogue, because
 // `gemmTriGate` is what af3's and bioemu2's triangles run. One thing had kept this port out of it: the host
 // wrapper set the contraction's depth from the channel count (`g.m = 4 * C; g.k = C; g.ldb = C` out of one
 // `C`), and this triangle is 384 in and 256 out. `k`, `m` and `tgC` are separate GemmArgs fields and the
@@ -399,13 +399,13 @@
 // projection's 1.81, against the 0.63 ms the gate pass took. `rfd4p_tri_ab_hm` is gone from the profile and
 // the design is the same structure, 1315 of 1315 atoms matched at 0.0095 A rms.
 // 🔴 AND THE TWO PORTS THAT SHARE THAT EPILOGUE ARE UNMOVED, shown rather than argued, and BOTH were run.
-// With `in` 0 every expression reduces to what it was; metal/af3's gate folds its nineteen cases to the same
-// pLDDT, pTM and RMSD with the change and without it, and metal/bioemu2's stage comparison against its own
+// With `in` 0 every expression reduces to what it was; af3's gate folds its nineteen cases to the same
+// pLDDT, pTM and RMSD with the change and without it, and bioemu2's stage comparison against its own
 // webgpu reference is IDENTICAL on every line - the trunk's four passes, the distogram, the context and all
 // four denoise sigmas - built from `ab42d072^`'s core and from this one.
 // 🔴 AND "NO LANE FOR THE bioemu2 REFERENCE" WAS WRONG TWICE OVER. `tools/dump-bioemu2-webgpu.mjs` runs in
 // this Mac's own Chrome (adapter apple / metal-3) and wrote 31 entries in under two minutes; the input it is
-// compared against comes from `cuda/featurise/bioemu2-featurise`, which is built here - the port's own
+// compared against comes from `cpp/featurise/bioemu2-featurise`, which is built here - the port's own
 // `--job=` featurises into a temp directory it then REMOVES, which is what made the input look unobtainable.
 // The two-step form (`LOCALFOLD_RFD4P_TRI_FUSED=0`'s control arm, the knob since removed) is kept because it is what the `--f32` arm and a
 // checkpoint with `tri_mult_bias` run: the epilogue's operands are half, and its bias wants a [4T] f32 in the
@@ -488,14 +488,14 @@
 // 🔴 AND `--refold[=af3|af2]` IS HERE TOO, which this file said twice that it could not be. Upstream's
 // REFOLDING ORACLE: each design that passes the pre-oracle filters refolded by this tree's own AlphaFold 3 or
 // AlphaFold 2 and scored as upstream scores it. The claim that it needed "a job interface in two other ports"
-// was simply wrong - metal/af3, metal/af2 and metal/ef2 all take `--job=` through `lf::standalone::main` (the
+// was simply wrong - af3/, af2/ and ef2/ all take `--job=` through `lf::standalone::main` (the
 // dispatch is one line: an argv[1] starting `--`), and `--model=`, `--msa-mask=` and `--template-pad=` are
 // featuriser flags that layer already forwards. Reading a port's usage line and stopping there cost two rounds.
 // `oracle.h` is 1491 lines of host-only C++ that derive.sh repoints like the others, so nothing was rewritten.
 // What it really needed was two small things: `/proc/self/exe` does not exist on macOS, so the sibling
 // binary's path is found with `_NSGetExecutablePath` in metrics.mm (the relative arithmetic is identical -
 // ./cf-rfd4p sits the same distance from ./cf-af3 as its cuda/ twin does), and
-// AF2's oracle reads `--raw-confidences`, which metal/af2 did not write and now does.
+// AF2's oracle reads `--raw-confidences`, which af2/ did not write and now does.
 // Both run, on `gate-oracle-motif-60` at 60 steps: af3 gives oracle pLDDT 86.9, a refolded backbone RMSD of
 // 2.21 A and a motif all-atom RMSD of 1.10; af2 gives 73.28 and 5.27 / 4.90, with `model_1_ptm` named in the
 // output as upstream labels it. `--refold` without `--metrics=` is refused by name, because the oracle runs on
@@ -608,10 +608,10 @@ int main(int argc, char** argv) {
     else if (!strncmp(a, "--metrics=", 10)) metricsPath = a + 10;
     else if (!strncmp(a, "--dump-sample=", 14)) dumpSample = a + 14;
     // 🔴 `--refold[=af3|af2]`: UPSTREAM'S REFOLDING ORACLE, which needs no change to the oracle ports at all -
-    // metal/af3, metal/af2 and metal/ef2 all take `--job=` through `lf::standalone::main`, and `--model=`,
+    // af3/, af2/ and ef2/ all take `--job=` through `lf::standalone::main`, and `--model=`,
     // `--msa-mask=` and `--template-pad=` are featuriser flags that layer already forwards. `--refold=af2`
     // additionally wants `--raw-confidences` - the PAE head's logits at full precision, which the oracle
-    // reduces per chain pair - and metal/af2 has that now, so both oracles run.
+    // reduces per chain pair - and af2/ has that now, so both oracles run.
     else if (!strcmp(a, "--refold")) refold = "af3";
     else if (!strncmp(a, "--refold=", 9)) refold = a + 9;
     // cuda/rfd4p's own flags, so a command that drives one port drives the other
@@ -884,7 +884,7 @@ int main(int argc, char** argv) {
     // and stores to a Float32Array) where the GEMM accumulates in float32 and in tiles, so the two drift apart
     // monotonically with depth: measured 2.9e-7 after layer 0 and 1.0e-6 on the pair track after layer 10.
     // Fed the reference's own input, each stage answers for its own arithmetic alone - which is how a defect in
-    // layer 11 stops being indistinguishable from drift, and is what metal/bioemu2's oracle arm does.
+    // layer 11 stops being indistinguishable from drift, and is what bioemu2's oracle arm does.
     {
       const float* cc = D_.nRecycle > 1 ? (condC(M.f("in/cond1"), c1, n), c1) : c;
       const char* zFrom = "zInit";

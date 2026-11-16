@@ -1,5 +1,5 @@
 // Kernel arguments, declared once for both sides: this header is C++ to the host and Metal Shading Language to the
-// kernels (metal/build.sh prepends it to every Metal source), so a struct's layout cannot differ between the two.
+// kernels (build.sh prepends it to every Metal source), so a struct's layout cannot differ between the two.
 // Pointers are GPU addresses (an allocation's MTLBuffer.gpuAddress plus an offset) - Metal 3's pointers in argument
 // structs - so host code keeps plain pointer arithmetic. Only 4- and 8-byte scalars and pointers: no bool, no vectors.
 #pragma once
@@ -19,7 +19,7 @@ typedef unsigned char uchar;
 #define CP(T) const T*
 #endif
 
-// ---------------------------------------------------------------- core (metal/core/common.metal)
+// ---------------------------------------------------------------- core (core/common.metal)
 struct CopyArgs { DP(uchar) dst; CP(uchar) src; u64 bytes; };
 struct Copy2DArgs { DP(uchar) dst; CP(uchar) src; u64 dpitch, spitch, width, height; };
 struct FillArgs { DP(uchar) dst; u64 bytes; uint value; uint pad; };
@@ -28,12 +28,12 @@ struct FillArgs { DP(uchar) dst; u64 bytes; uint value; uint pad; };
 // zero only the padding of planes x [np][np] half planes holding n x n: rows n.. and, in rows ..n, columns n..
 struct PadZeroArgs { DP(half) dst; u64 planes; uint n, np; };
 struct TriQuartersArgs { CP(half) src; DP(half) dst; CP(float) srcf; DP(float) dstf; u64 rows; uint C; uint pad; };
-// a bundle tensor decoded on the device (metal/core/weights.mm): kind 0 float32, 1 float16, 3 intN asymmetric
+// a bundle tensor decoded on the device (core/weights.mm): kind 0 float32, 1 float16, 3 intN asymmetric
 // (code * scale + zero a group, scale and zero float16); out16 writes float16, else float32
 // first: the bundle tensor's first element decoded (a slice); flags: 1 rounded to float16 (a delta's base), 2 added to
 // what dst holds (a delta)
 struct DecodeEntry { u64 src, scale, zero, dst, n, first; uint kind, bits, block, out16, flags, pad; };
-// a weight walk's gathered part (metal/core/model.cpp): op 'v' a strided view of one source, 'x' the product of two,
+// a weight walk's gathered part (core/model.cpp): op 'v' a strided view of one source, 'x' the product of two,
 // 'i' a source converted to integers, 'o' ones - n elements over `rank` dimensions, written float32 at dst
 struct GatherPart { u64 dst, src0, src1, n; i64 dims[6], ds[6], s0[6], s1[6]; int rank, op; };
 struct GatherArgs { CP(GatherPart) parts; };
@@ -52,7 +52,7 @@ struct BiasArgs { DP(float) y; CP(float) b; u64 rows; int C; int act; };  // y +
 // (prodh: the product in half instead, stored scaled - the LayerNorm is scale-free but for eps, which the host scales)
 struct CenterNormArgs { CP(float) prod; DP(half) out; u64 pairs; uint C, L, Lp, pad; CP(float) scale; CP(float) offset;
                         CP(half) prodh; float eps; uint pad2; };
-// gated flash attention (metal/core/common.metal, lf_attention): per batch row b and head h, the queries' and keys'
+// gated flash attention (core/common.metal, lf_attention): per batch row b and head h, the queries' and keys'
 // q | k | v | g at qkvg + b rowStride + position posStride (+ 0, W, 2W, 3W, then h D); out at b outRowStride +
 // position outPosStride + h D. bias [H][n][biasStride] in log2 units, shared by every row; mask the key's,
 // mask[(r0 + b) maskB + key maskK]; qBias [W] added to the query
@@ -60,7 +60,7 @@ struct AttnArgs { CP(half) qkvg; DP(half) out; CP(half) bias; CP(float) mask; CP
                   i64 rowStride, posStride, outRowStride, outPosStride, r0, maskB, maskK;
                   int n, heads, biasStride, pad0; float scale; int pad; };
 
-// ---------------------------------------------------------------- GEMM (metal/core/gemm.metal)
+// ---------------------------------------------------------------- GEMM (core/gemm.metal)
 struct GemmArgs {
   u64 A, B, C, D, bias;            // device addresses (D: the output, C: beta's input)
   i64 sa, sb, sc, sd;              // batch strides, elements

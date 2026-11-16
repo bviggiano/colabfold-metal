@@ -16,7 +16,7 @@
 // 🔴 THE SCHEDULES AND THE RANDOM SOURCE COME FROM cuda/rfd4p's OWN HOST HEADER, not from a second transcription
 // of flow.js. `cuda/rfd4p/src/schedule.h` is plain C++ - no CUDA in it - and carries the time schedules, the
 // noise schedule, the tsr ratio, the stochastic-step rule, and an xorshift128+ whose Box-Muller goes through
-// V8's own fdlibm (`cuda/featurise/jsmath.h`): bit-exact against the page, where glibc's log differs on 2.6% of
+// V8's own fdlibm (`cpp/featurise/jsmath.h`): bit-exact against the page, where glibc's log differs on 2.6% of
 // arguments and one ulp in one draw is everything in a sixty-step trajectory. Two ports reading one header
 // cannot drift apart; two transcriptions of one specification can, and the first draft of this file was one.
 #include "rfd4p/src/schedule.h"
@@ -41,7 +41,7 @@ int pyRound(double x) {
 // 🔴 THE FEATURE'S OFFSET IS FOUND, NOT ASSUMED, AND NOT TRANSCRIBED EITHER. `coord_group_seq` is 37 of the 897
 // sequence columns and nothing in the export says where: the featuriser writes `meta/chirOff` for the chirality
 // and nothing for this one. Its place is a function of `config.nn.feats_seq` and of every earlier feature's
-// width - a table this port could copy and then watch go stale, which is what `cuda/featurise/tables.inc` exists
+// width - a table this port could copy and then watch go stale, which is what `cpp/featurise/tables.inc` exists
 // to avoid. So the block is LOCATED instead: the labels the featuriser wrote at step 0 are reconstructible from
 // `g/coordGroup` and the first row of `g/crdPerm`, and the 37 columns that hold them are searched for. A match
 // over every token and slot is the offset AND the proof that this port and the featuriser agree about the
@@ -383,7 +383,7 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
   float* logits = allocT<float>((size_t)n * 147);
   float* insertion = allocT<float>(nn);
   // 🔴 THE STEP'S CONDITIONING IS COPIED INTO A BUFFER OF ITS OWN, NOT POINTED AT INSIDE THE BIG ONE, AND THAT
-  // IS A CORRECTNESS REQUIREMENT RATHER THAN TIDINESS. metal/core's GEMM chooses its VECTOR EPILOGUE by the
+  // IS A CORRECTNESS REQUIREMENT RATHER THAN TIDINESS. core's GEMM chooses its VECTOR EPILOGUE by the
   // operands' ADDRESS alignment (`al4(p, ld) = p % 16 == 0 && ld % 4 == 0`, and the bias 16-byte aligned), so
   // which kernel runs - and therefore the order the sums are stored in - depends on where a buffer happens to
   // live. `g/cond + step * n * 609 * 4 bytes` is 8 modulo 16 on odd steps and whatever the tensor's base is

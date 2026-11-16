@@ -1,10 +1,10 @@
 // BioEmu2's kernels (cuda/bioemu2/src/*.cuh is the reading: each kernel here is the CUDA kernel of the same name, in
-// float32). metal/build.sh prepends core/args.h, this port's kernels.h and core/common.metal.
+// float32). build.sh prepends core/args.h, this port's kernels.h and core/common.metal.
 
 constant int BE2_WQ = 32, BE2_WK = 128, BE2_CTX = 48;   // atom query / key windows; keys centred on queries
 constant float BE2_NEG_INF = -1e6f;                       // the vendor's -INF (1e6): a masked logit, not -inf
 
-// a simdgroup a row, eight rows a threadgroup of 256 (metal/core's LayerNorm's dispatch)
+// a simdgroup a row, eight rows a threadgroup of 256 (core's LayerNorm's dispatch)
 #define BE2_ROW ((ulong)(_tg.y * _ng.x + _tg.x) * 8 + (_tid >> 5))
 #define BE2_LANE (_tid & 31)
 // an element index split by a runtime width without a 64-bit division (Apple's GPUs have no integer divider: `ulong / d`
@@ -242,7 +242,7 @@ kernel void be2_window_attention_h(constant Be2WindowAttnHArgs& a [[buffer(0)]],
 }
 // AttentionPairBias over all T tokens of each stacked sample: a thread per (sample, head, query), online softmax over
 // the keys; qkv [samples T][3D] (q, k, v thirds), bias [H][T][T]; out [samples T][D]. (The float32 reference arm: the
-// fast path is metal/core's flash attention.)
+// fast path is core's flash attention.)
 kernel void be2_token_attention(LF_ARGS(Be2TokenAttnArgs)) {
   ulong t = LF_INDEX;
   if (t >= (ulong)a.samples * a.H * a.T) return;

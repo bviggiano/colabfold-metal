@@ -1,12 +1,12 @@
 // RFD4-Proteina natively on Metal: the design model `webgpu/rfd4p/` runs in the page and `cuda/rfd4p/` runs on
-// NVIDIA, written for Apple's GPUs against metal/core. One port's worth of names and layouts, read from the PAGE's
-// published int8 bundle (`model-rfd4p-int8`: manifest.json and its shards), which metal/core's `loadBundle` already
+// NVIDIA, written for Apple's GPUs against core/. One port's worth of names and layouts, read from the PAGE's
+// published int8 bundle (`model-rfd4p-int8`: manifest.json and its shards), which core's `loadBundle` already
 // decodes - its `dtype: int8` with `block: 64` and a float16 scale a block is the same codec the fold bundles use.
 //
 // 🔴 THE REFERENCE IS THE BUNDLE'S OWN ARITHMETIC, NOT THE VENDOR CHECKPOINT. `--oracle=` reads what
 // `cuda/rfd4p/export_input.mjs --oracle=` wrote from `cpu/rfd4p/reference.js` over these same weights
 // (tools/rfd4p-bundle-to-safetensors.mjs dequantises the shards for it), so the quantisation is on both sides of
-// every comparison and cancels: a residual is this port's, not the weights'. It is the argument metal/bioemu2 makes
+// every comparison and cancels: a residual is this port's, not the weights'. It is the argument bioemu2/ makes
 // for holding itself to the page's int5 bundle, and it is what makes a Mac with no 1.7 GB checkpoint able to gate.
 #pragma once
 #include "core.h"
@@ -60,11 +60,11 @@ const float* biasStack(const std::string& key, const std::vector<std::string>& n
 // a projection's weight with the RMSNorm before it folded in, so the normed activations never exist
 const half* weightTimesNorm(const std::string& key, const std::string& weight, const std::string& norm,
                             int out, int in);
-// the four triangle projections packed for metal/core's fused gate (blocks of 8, quartered), built once
+// the four triangle projections packed for core's fused gate (blocks of 8, quartered), built once
 const half* triGateWeight(const std::string& prefix, int T, int P);
 // that gate's per-pair-row mask, all ones: this triangle masks nothing
 const float* triGateOnes(size_t rows);
-// a half weight [out][in] transposed to [in][out], built once and kept: what metal/core's fused gated add takes
+// a half weight [out][in] transposed to [in][out], built once and kept: what core's fused gated add takes
 const half* weightT(const std::string& name);
 // several half weights of one shape stacked into [k * out][in], built once and kept: four projections that
 // share an input become one GEMM four times the size and a quarter of the dispatches
@@ -162,7 +162,7 @@ void initSingle(const float* seqFeats, float* sInit);
 void initPair(const float* pairFeats, const float* pairCondFeats, Z zInit);
 // one `MultiheadAttnAndTransition` block, in place on `s`: the pair-biased gated attention under its adaLN and
 // output scale, then the SwiGLU transition under its own, each with a residual
-// `cH`: the conditioning in half, where the caller has it - then the two output scales go through metal/core's
+// `cH`: the conditioning in half, where the caller has it - then the two output scales go through core's
 // fused gated add (`x += y sigmoid(c Wg)`) instead of a GEMM and a pass of their own
 void tokenLayer(int layer, float* s, Z z, const float* c, const half* cH = nullptr,
                 const float* gb = nullptr);
@@ -218,5 +218,5 @@ void alignChirality(int n, const float* caNm, const float* chirClean, const int*
 int sequenceForDecoder(int n, const float* logits, const int* condSeq, const int* tokenType, const float* emit,
                        int* seq);
 // 🔴 THE RECORDS, THE WRITERS AND THE DESIGN METRICS LIVE IN design.h, which pulls in the host half of
-// cuda/rfd4p's own `generate.cuh` and `metrics.h` as metal/rfd4p/derive.sh extracts them at build time. Only the
+// cuda/rfd4p's own `generate.cuh` and `metrics.h` as rfd4p/derive.sh extracts them at build time. Only the
 // three files that need them include it, since it carries the whole of both.

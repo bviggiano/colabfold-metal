@@ -1,4 +1,4 @@
-// metal/af3's shared pieces: a named weight's GEMM, LayerNorm by names, the derived weights.
+// af3's shared pieces: a named weight's GEMM, LayerNorm by names, the derived weights.
 #include "af3.h"
 
 static void checkSize(const std::string& w, int in, int out) {

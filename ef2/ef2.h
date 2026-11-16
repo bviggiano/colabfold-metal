@@ -1,5 +1,5 @@
-// Native ESMFold2 on Metal: the stages' declarations (metal/ef2/*.mm). cuda/ef2 is the reading - the same stages
-// and arithmetic, here on metal/core: weights decoded to float16 where they are large (the confidence head's own
+// Native ESMFold2 on Metal: the stages' declarations (ef2/*.mm). cuda/ef2 is the reading - the same stages
+// and arithmetic, here on core/: weights decoded to float16 where they are large (the confidence head's own
 // projections stay float32), activations float32 between the f16 GEMMs.
 #pragma once
 #include "core.h"
@@ -73,7 +73,7 @@ void swaStack(const AtomCtx& a, float* x, const float* cond, const std::string& 
 void inputsEmbedder(int T, int A, float* sInputs, int sWidth);
 
 // ---------------------------------------------------------------- the diffusion module and its sampler (diffusion.mm)
-// geometric, exponential, churn: the discretisation options metal/af3's SamplerOptions has (after Blitz) - the levels
+// geometric, exponential, churn: the discretisation options af3's SamplerOptions has (after Blitz) - the levels
 // evenly spaced in log sigma (the zero and max_sigma's cap kept), the step x = r^S x_noisy + (1 - r^S) d with
 // r = sigma' / t in place of Euler's, and the noise injection off. The defaults are biohub's own sampler (cuda/ef2's)
 struct SamplerSettings { int steps = 15; double sMax = 160, sMin = 4e-4, p = 8, maxSigma = 256, gamma0 = 0.605,
@@ -102,7 +102,7 @@ std::vector<float> sample(const Denoiser& d, const SamplerSettings& s, uint64_t 
                           const std::function<void(const float*, int, int)>& onStep = nullptr);
 
 // ---------------------------------------------------------------- the confidence head (confidence.mm)
-// chainPair [nc][nc] / chainPtm / chainIptm: AlphaFold 3's chain-level scores (cuda/featurise/ptm.h, every port's), the
+// chainPair [nc][nc] / chainPtm / chainIptm: AlphaFold 3's chain-level scores (cpp/featurise/ptm.h, every port's), the
 // chains by asym id; ptm and iptm ESMFold2's own (every token an anchor, d0 from every token)
 struct Confidence { std::vector<float> plddtAtom, plddtToken, pae; std::vector<double> chainPair, chainPtm, chainIptm; double ptm, iptm, meanPlddt; };
 // (the trunk's pair is read once, then given back: zTrunk is null after)

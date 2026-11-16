@@ -1,4 +1,4 @@
-// The AlphaFold 3 lineage's kernels (metal/af3): derived weights, the embedder's features, the attention biases, the
+// The AlphaFold 3 lineage's kernels (af3/): derived weights, the embedder's features, the attention biases, the
 // MSA stack's pair-weighted averaging and outer product, the distogram. cuda/af3/src is the reading.
 
 // ---------------------------------------------------------------- derived weights
@@ -174,7 +174,7 @@ kernel void af3_relenc(LF_ARGS(RelEncArgs)) {
   if (sameEntity) v += a.W[(positionBins * 2) * a.C + c];
   a.pair[t] += v;
 }
-// a job's pocket and contact constraints: each row's term from a table of a few (metal/af3/constraints.h)
+// a job's pocket and contact constraints: each row's term from a table of a few (af3/constraints.h)
 kernel void af3_add_table(LF_ARGS(AddTableArgs)) {
   ulong t = LF_INDEX;
   if (t >= a.rows * a.C) return;
@@ -1881,7 +1881,7 @@ kernel void af3_clamp(LF_ARGS(ClampArgs)) {
 // a (subset, head), a simdgroup eight queries - S = Q K^T as 8 x 8 matrices (half in, float accumulated), the pair
 // logits and the mask added in place, the softmax over the 128 keys in registers (log2 domain), O = P V, the gate on
 // the way out. A lane holds row sm of each 8 x 8 matrix, columns sn and sn + 1; a row's four lanes differ in lane
-// bits 0 and 3 (metal/core's flash attention's layout).
+// bits 0 and 3 (core's flash attention's layout).
 template <int D>
 kernel void af3_atom_attention_mma(constant AtomAttnArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
                                    uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],

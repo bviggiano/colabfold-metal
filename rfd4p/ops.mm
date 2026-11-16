@@ -147,7 +147,7 @@ const half* weightStack(const std::string& key, const std::vector<std::string>& 
 }
 
 /**
- * The four triangle projections' weights as metal/core's fused gate wants them, built once.
+ * The four triangle projections' weights as core's fused gate wants them, built once.
  *
  * 🔴 ITS COLUMN ORDER IS THE EPILOGUE'S, READ BACKWARDS OUT OF `lf_tri_quarters`. That kernel maps an output
  * column to source column `(ch / 8) * 32 + role * 8 + ch % 8`, so the source is `[in][C / 8][4][8]` - for each

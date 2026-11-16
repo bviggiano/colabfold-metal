@@ -3,10 +3,10 @@
 // its EDM sampler. cuda/bioemu2 is the reading; the weights are af3-any-model's int8 blob read as the page's bundle, or that bundle.
 //
 //   cf-bioemu2 --job=<job.json> | --sequence=<SEQ> [--out=fold.pdb] [...]   the weights fetched, the input
-//       featurised in this process, the fold (cuda/featurise/standalone.h - every port's command line)
+//       featurised in this process, the fold (cpp/featurise/standalone.h - every port's command line)
 //   cf-bioemu2 <input dir> (--weights=<af3am-bioemu2> | --bundle=<model-bioemu2-int5>) [--oracle=<dir>]
 //       [--out=fold.pdb] [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32|--exact] [--profile] [--mem]
-// <input dir> is cuda/featurise's bioemu2-featurise output; its mode (structure, equilibrium, propagation) is the input's.
+// <input dir> is cpp/featurise's bioemu2-featurise output; its mode (structure, equilibrium, propagation) is the input's.
 // --weights is af3-any-model's int8 blob - what fetch.h fetches, cuda/bioemu2 and the worker fold with - read as the
 // bundle (weights.mm); --bundle the page's int5 bundle, which --oracle's WebGPU dumps are made from.
 //
@@ -161,7 +161,7 @@ int foldInput(const Opts& o) {
   float* logits = scratch<float>("be2.dg.logits", P * B);
   distogram(z, logits);
   const std::vector<float> contacts = contactProbs(logits, T, B);
-  if (!o.frames.empty()) {      // (the page's live preview, python/localfold/worker.py's on_file: the trunk's contact map)
+  if (!o.frames.empty()) {      // (the page's live preview, LocalFold's python/localfold/worker.py's on_file: the trunk's contact map)
     std::vector<unsigned char> bytes(contacts.size());
     for (size_t k = 0; k < contacts.size(); ++k) bytes[k] = (unsigned char)std::min(255.f, std::max(0.f, std::round(contacts[k] * 255.f)));
     writeWhole(o.frames + "/contacts-00-of-01.u8", bytes.data(), bytes.size());
@@ -191,7 +191,7 @@ int foldInput(const Opts& o) {
       for (auto& tr : frames) for (auto& f : tr) out.push_back(f);    // (trajectory i, step k: sample i * chain + k)
     } else {
       // the page's live preview: each step's estimate of the first sample, superposed onto the first step's (as
-      // metal/ef2 writes them: frame-SSSS-NNNN.pdb, written whole then renamed)
+      // ef2/ writes them: frame-SSSS-NNNN.pdb, written whole then renamed)
       StepHook onStep;
       std::vector<double> ref; double centre[3] = {};
       std::vector<int> live;
@@ -322,7 +322,7 @@ int foldMain(int argc, char** argv) {
   printf("weights up in %.2f s (%.2f GB)\n", now() - tStart, M.weightBytes() / 1e9);
   memReport("weights up");
   if (!serveDir.empty()) {
-    // the resident server (metal/core/host.cpp's serveJobs, python/localfold/worker.py's): the weights stay on the GPU,
+    // the resident server (core/host.cpp's serveJobs, LocalFold's python/localfold/worker.py's): the weights stay on the GPU,
     // each job its input directory and its flags
     serveJobs("bioemu2", serveDir, [&](const std::string& input, const std::vector<std::string>& flags) {
       Opts j = o; j.dir = input; j.out = "fold.pdb"; j.oracle.clear(); j.frames.clear();

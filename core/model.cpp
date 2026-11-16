@@ -1,4 +1,4 @@
-// metal/core/model.h: bundles decoded on the device straight from their mapped shards, an input directory read into
+// core/model.h: bundles decoded on the device straight from their mapped shards, an input directory read into
 // one buffer.
 #include "model.h"
 #include "json.h"
@@ -332,7 +332,7 @@ Src record(const std::string& where, const std::string& name, const Json& r) {
 // A blob (<model>.bin.zst) is a stream of records - [scope, name, dtype, shape, bytes] - decompressed once into
 // `<blob>.raw/NNN` shards of at most 256 MB, cut at record boundaries (never before an int8 tensor's `__q_scale`), with
 // `done` listing them: the cache cuda/af3 keeps too. zstd is linked into the port binaries
-// (metal/build.sh): its functions are found in the process itself.
+// (build.sh): its functions are found in the process itself.
 struct ZIn { const void* src; size_t size, pos; };
 struct ZOut { void* dst; size_t size, pos; };
 std::vector<std::string> blobShards(const std::string& blob) {

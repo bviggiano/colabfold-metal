@@ -1,5 +1,5 @@
 // cf-af2 on Metal: AlphaFold 2 (monomer and multimer checkpoints, models 1-5 - 2 to 5 as the page's deltas on
-// model 1) natively over cuda/featurise's input, the page's bundle read through its weight walk.
+// model 1) natively over cpp/featurise's input, the page's bundle read through its weight walk.
 //
 //   cf-af2 <input dir> --bundle=<dir> [--delta=<dir>] [--out=fold.pdb] [--recycles=N] [--tolerance=A]
 //   [--raw-confidences]
@@ -288,7 +288,7 @@ int foldInput(const std::string& dir, const std::string& out, int recycles) {
   // the chain-level scores as AlphaFold 3 defines them (ptm.h), as cuda/af2 writes them: its INTERFACE term (d0 from
   // the pair's own chains), every AF2 token a residue and so an anchor. One chain's interface d0 is every token's, so
   // its chain pTM is the pTM; a complex takes the term on the host off the last pass's logits (unified memory), as
-  // metal/ef2 does - re-projected, for --raw-confidences' reason below
+  // ef2/ does - re-projected, for --raw-confidences' reason below
   const ptm::Layout chainLayout = ptm::layout(asym.data(), nullptr, L);
   const int nc = chainLayout.nc();
   ptm::Chains chainScores;
@@ -305,7 +305,7 @@ int foldInput(const std::string& dir, const std::string& out, int recycles) {
   // ONES CANNOT STAND IN FOR. Upstream's AF2 oracle reduces the PAE head's 64 logits a pair per chain and per
   // chain pair (cuda/rfd4p/src/oracle.h reads `<stem>_raw_confidences.json` and `<stem>_pae_logits.f32`), where
   // the files beside them carry the expected PAE quantised to a byte and the pLDDTs to two decimals - fine for
-  // a viewer and not for a score. cuda/af2 has had this flag; metal/rfd4p's `--refold=af2` refused by name for
+  // a viewer and not for a score. cuda/af2 has had this flag; rfd4p's `--refold=af2` refused by name for
   // the want of it, which is the only reason it is here.
   // The logits are re-projected rather than kept from the pass loop: that buffer is `scratch`, named and reused,
   // and reading it after the loop would be trusting that nothing else asked for the same name.
@@ -447,7 +447,7 @@ int foldMain(int argc, char** argv) {
   if (profile) setProfiling(true);
   double tStart = now();
   setSource("af2", PORT_SOURCE);
-  {   // the page's bundle read as published, through the weight walk (cuda/featurise/af2_weights.h)
+  {   // the page's bundle read as published, through the weight walk (cpp/featurise/af2_weights.h)
     lf::Json manifest = lf::parseJson(lf::weights::readText(bundleDir + "/manifest.json"));
     std::string deltaModel;
     if (!deltaDir.empty()) {

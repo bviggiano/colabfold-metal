@@ -1,6 +1,6 @@
 // The page's int8 bundle, read as this port's weights - and the widths checked against it.
 //
-// 🔴 NO WEIGHT WALK, WHICH IS THE POINT OF READING THE PAGE'S BUNDLE. metal/bioemu2 needs one because it is handed
+// 🔴 NO WEIGHT WALK, WHICH IS THE POINT OF READING THE PAGE'S BUNDLE. bioemu2/ needs one because it is handed
 // af3-any-model's blob and has to rewrite it into the page's names and layouts; here the bundle IS the page's, so
 // every tensor arrives under the checkpoint's own name and `cpu/rfd4p/reference.js` can be read as the spec directly.
 #include "rfd4p.h"

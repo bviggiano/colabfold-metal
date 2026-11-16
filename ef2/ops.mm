@@ -1,4 +1,4 @@
-// metal/ef2's shared pieces: a named weight's GEMM, the relative-position indices, derived weights.
+// ef2's shared pieces: a named weight's GEMM, the relative-position indices, derived weights.
 #include "ef2.h"
 #include <set>
 

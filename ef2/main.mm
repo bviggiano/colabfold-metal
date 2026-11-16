@@ -1,6 +1,6 @@
 // cf-ef2 on Metal: ESMFold2 (ef2-fast-600m, ef2-fast-300m) natively - ESM-C and its shim, the inputs
 // embedder, z_init and the pair trunk, the contact map, the diffusion sampler and the confidence head - over
-// cuda/featurise's input (the same featuriser, compiled in: `cf-ef2 --job=... --out=...`).
+// cpp/featurise's input (the same featuriser, compiled in: `cf-ef2 --job=... --out=...`).
 //
 //   cf-ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb] [--seed=N] [--steps=N]
 #include "ef2.h"

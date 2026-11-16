@@ -20,7 +20,7 @@ comment block above it, because the comments are where this repository keeps its
 🔴 AND `--alias` IS FOR THE SYMBOL THAT MUST *NOT* BE TAKEN. generate.cuh's `jsNumber` is `std::to_chars`,
 whose docstring claims JavaScript's `String(number)` and is not: measured over 800,018 values the two disagree
 on 200,025 - every magnitude below 1e-4 (`1e-05` against `0.00001`), 1e20 and up (`1e+20` against
-`100000000000000000000`), and the exponent's zero padding (`1e-07` against `1e-7`). `cuda/featurise/jsnum.h`
+`100000000000000000000`), and the exponent's zero padding (`1e-07` against `1e-7`). `cpp/featurise/jsnum.h`
 implements the ECMAScript rules and is checked against V8, so the port aliases that one instead of extracting a
 function whose output would not match the JavaScript this port is held to. The divergence is reported, not
 patched: cuda/ belongs to someone else.

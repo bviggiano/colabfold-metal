@@ -1,9 +1,9 @@
-// RFD4-Proteina's own kernels. Everything the trunk needs beyond metal/core's GEMM, attention and LayerNorm: the
+// RFD4-Proteina's own kernels. Everything the trunk needs beyond core's GEMM, attention and LayerNorm: the
 // RMSNorm this network uses throughout where AlphaFold's stacks use LayerNorm, the SwiGLU transition's middle, and
 // the adaptive LayerNorm that conditions the pair track.
 //
 // 🔴 THE EPSILON IS INSIDE THE MEAN, NOT ON THE NORM: 1 / sqrt(mean(x^2) + eps), which is torch's RMSNorm and
-// cpu/rfd4p/reference.js's `rmsNorm`. metal/ef2's own RMS kernels use a different epsilon (1.19e-7, its network's)
+// cpu/rfd4p/reference.js's `rmsNorm`. ef2's own RMS kernels use a different epsilon (1.19e-7, its network's)
 // and are not interchangeable with these.
 
 // a simdgroup a row, 8 rows a threadgroup
@@ -115,7 +115,7 @@ kernel void rfd4p_scale_add(LF_ARGS(RfdScaleAddArgs)) {
 }
 
 // 🔴 FLOAT32 AND ONE THREADGROUP A (QUERY, HEAD), WHICH IS A CORRECTNESS KERNEL AND NOT THE FAST ONE.
-// metal/core's `lf_attention` is the fast path - flash, half, its bias in log2 units - and this port will move
+// core's `lf_attention` is the fast path - flash, half, its bias in log2 units - and this port will move
 // onto it with the move MEASURED. Until then the trunk is held to a float64 reference at 1e-6, and a half
 // attention cannot be: it would put the whole stack's bound at 1e-3 before any of it had been checked at all.
 // Scores live in threadgroup memory, so n is bounded by it (the host refuses past LF_ATTN_MAX_N).

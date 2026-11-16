@@ -159,7 +159,7 @@ static void templateEmbedding(Trunk& t) {
     add(summed, act, pairs * Ct, repeat);
   }
   // divided by template.templates, then relu: every slot for AF3, the templates PRESENT for chai-1 and boltz2 (the
-  // featuriser's divisor, cuda/featurise/af3_export.h - by four, boltz2's one template reached the trunk at a quarter)
+  // featuriser's divisor, cpp/featurise/af3_export.h - by four, boltz2's one template reached the trunk at a quarter)
   half* summedH = scratch<half>("tmpl.summedH", pairs * Ct);
   scale(summed, pairs * Ct, 1.f / (1e-7f + templates), true, summedH);
   const std::string nextPn = flag("trunk.dialect.msaUpdateBeforeOuterProduct") ? "trunk.msaBlocks.0.msaAttention1.pairNorm" : "";
@@ -381,7 +381,7 @@ static void outerProductMean(Trunk& t, const std::string& pre, const std::string
   }
   // the standard form: P[(i, c)][(j, e)] = sum_s l[s][i][c] r[s][j][e] a block of rows i at a time, permuted to
   // [(i, j)][(c, e)], then the output projection
-  // 🔴 STORED IN HALF UNSCALED, AND MEASURED SAFE - unlike AF2's (metal/af2's outerProductMean, cuda/af2's a04ed7e), which
+  // 🔴 STORED IN HALF UNSCALED, AND MEASURED SAFE - unlike AF2's (af2's outerProductMean, cuda/af2's a04ed7e), which
   // overflowed past ~2,000 extra rows. Scaling this sum by 2^-k changes nothing until it overflows, so a fold that differs
   // between k = 0 and a small k is the overflow's mark: boltz2 on tools/fixtures/test.a3m at all 8,076 rows, and at 16,151
   // (the alignment doubled, every row sum twice as large), reads byte for byte the same at k = 0, 1, 2 and 3; protenix2
