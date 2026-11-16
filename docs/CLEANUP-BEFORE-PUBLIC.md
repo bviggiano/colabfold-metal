@@ -31,6 +31,11 @@ python3 af3/gate.py; python3 af2/gate.py; python3 ef2/gate.py; python3 bioemu2/g
    the float32 oracle path (`--fast` still accepted; both refused). The shared standalone still hands the fold
    `--fast` unless the command names `--exact`, which then reaches the fold - so a Metal port must accept `--exact`
    (as the float32 path) or refuse it by name. Doing the same default here keeps the two repositories' flags one.
+2b. **colabfold-cuda's `cpp/` moved again (its 2026-11-16 knob pass), and two new flags reach every fold.** The
+   shared help (`cpp/featurise/standalone.cpp`) now lists `--no-fp8` under PRECISION for every port and `--passes=N`
+   under ESMFold2's FOLD; `cpp/af3/src/scores.cuh` lost an `AF3_ACC_OUT` dump. A Metal port must accept `--no-fp8`
+   (no FP8 on Apple: a no-op) and metal/ef2 `--passes=N` (the trunk's passes, the checkpoint's recycles + 1 when
+   absent), or refuse them by name - not ignore them.
 3. **About 70 environment knobs read with `getenv` that no doc or script names** - the project's rule is no
    `LOCALFOLD_*` knobs or mutable globals. Each wants either its winning arm folded in or a parameter instead:
    `core/core.mm`'s GEMM/attention/norm arms (`LOCALFOLD_GEMM_{BK,FLOAT_ACC,TENSOR,TILE,VEC,WIDE,X_HALF}`,
@@ -43,6 +48,12 @@ python3 af3/gate.py; python3 af2/gate.py; python3 ef2/gate.py; python3 bioemu2/g
    `AF3_PROFILE_TOP`, `CHAI_SECOND_ORDER`, `BE2_{BATCH_COND,COND_STEPS,COUPLING_SPLIT,CS_STAGED,SPLIT_MARGIN,
    SWIGLU_MAX,SWIGLU_SCALE}`, `EF2_{COND_BATCH,DETERMINISTIC,PASSES,STARTUP}`, `EF2_SAVE_{INJECT,LMZ,MSA,PAIR,ZINIT}`,
    `BENCH_{ATTN_TILE,BETA}`. The sixteen `docs/METAL.md` documents are the ones to keep or turn into flags.
+   colabfold-cuda settled the same question (2026-11-16) and its names are the ones to reuse, so one flag means one
+   thing in both repositories: undocumented arms deleted (the shipped arm kept, its measurement in the comment);
+   documented speed arms deleted with their numbers kept in the README as history; rehearsal hooks and diagnostics as
+   hidden flags listed by `--help-testing` (`--big`, `--mem`, `--deterministic`, `--save-seams=<dir>`,
+   `--profile-gaps=N`, `--unread`, `--slow-upload-ms=N`); one parse in `af3/src/common.cuh` (`processSettings`), the
+   first statement of every main.
 4. **Docs that describe the monorepo**: `docs/METAL.md` has ~24 `metal/...` command paths (`bash metal/build.sh`,
    `python3 metal/af3/gate.py` - here `bash build.sh`, `python3 af3/gate.py`), names `LOCALFOLD_WEIGHTS_DIR`, which
    nothing reads, and cites LocalFold docs (`docs/AF3.md`, `docs/BIOEMU2.md`, `docs/M2-TO-M5.md`,
