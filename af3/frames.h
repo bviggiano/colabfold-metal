@@ -7,8 +7,6 @@
 #include <vector>
 #include "ptm.h"
 
-inline double tmD0(int tokens) { return ptm::d0(tokens); }
-
 // the interface term off PAE logits [n x n, bins]: chainOf any id a token (< 0: none), live its mask; countOf /
 // countLive the tokens d0 counts (OpenDDE: the residues, where the pairs are structural); 0 where either has no chain
 inline std::vector<float> interfaceTmTerm(const float* logits, int n, int bins, const float* centres,

@@ -350,10 +350,6 @@ kernel void af2_opm_left(LF_ARGS(OpmLeftArgs)) {
   uint ld = a.ld ? a.ld : a.O;
   a.out[t] = (half)((float)a.lt[((ulong)s * a.L + i) * ld + c] * a.scale);
 }
-kernel void af2_tile_bias(LF_ARGS(TileBiasArgs)) {      // [L][C] of bias[c] scale
-  uint t = (uint)LF_INDEX;
-  if (t < a.L * a.C) a.out[t] = a.bias[t - lf_udiv(t, a.C) * a.C] * a.scale;
-}
 // MSAColumnGlobalAttention for one column i (a threadgroup): the query the masked mean over the S sequences of the
 // normalised rows, per head; one key and value a sequence shared by every head (kv [S][L][2D]); an online softmax
 // over the sequences, each thread its own, merged through threadgroup memory. avg [L][H][D]

@@ -334,30 +334,6 @@ kernel void rfd4p_center(constant RfdCenterArgs& a [[buffer(0)]], uint3 tg [[thr
     a.x[t * a.dim + c] = a.emit[t] != 0.f ? a.x[t * a.dim + c] - mean : 0.f;
 }
 
-// 🔴 THE GATE IS APPLIED IN FLOAT AND STORED IN HALF, not computed in half: sigmoid of a half is a half's worth
-// of resolution in the logistic's knee, where the product itself has the range to spare.
-kernel void rfd4p_tri_ab_h(LF_ARGS(RfdTriAbHArgs)) {
-  const ulong t = LF_INDEX;
-  if (t >= a.rows * (ulong)a.T) return;
-  const ulong row = t / a.T, c = t - row * a.T;
-  const ulong at = c * a.rows + row;
-  a.aT[at] = (half)((float)a.aP[t] * lf_sigmoid((float)a.aG[t]));
-  a.bT[at] = (half)((float)a.bP[t] * lf_sigmoid((float)a.bG[t]));
-}
-
-kernel void rfd4p_tri_gather_h(LF_ARGS(RfdTriGatherHArgs)) {
-  const ulong t = LF_INDEX;
-  if (t >= a.rows * (ulong)a.T) return;
-  const ulong row = t / a.T, c = t - row * a.T;
-  a.out[t] = a.x[c * a.rows + row];
-}
-
-kernel void rfd4p_mul_sigmoid_h(LF_ARGS(RfdMulSigmoidHArgs)) {
-  const ulong t = LF_INDEX;
-  if (t >= a.n) return;
-  a.y[t] += (float)a.x[t] * lf_sigmoid((float)a.g[t]);
-}
-
 // the gate over CHANNEL-MAJOR planes: a thread's reads and its write are one index, so everything coalesces
 kernel void rfd4p_tri_ab_hm(LF_ARGS(RfdTriAbHArgs)) {
   const ulong t = LF_INDEX;
@@ -402,12 +378,6 @@ kernel void rfd4p_pair_write_h(constant RfdPairWriteHArgs& a [[buffer(0)]], uint
   device const half* pair = a.pair + row * P;
   device half* z = a.z + row * P;
   for (uint c = tid; c < P; c += tpg.x) z[c] = (half)((float)pair[c] + pi[c] * pj[c]);
-}
-
-kernel void rfd4p_mul_sigmoid_hh(LF_ARGS(RfdMulSigmoidHHArgs)) {
-  const ulong t = LF_INDEX;
-  if (t >= a.n) return;
-  a.y[t] = (half)((float)a.y[t] + (float)a.x[t] * lf_sigmoid((float)a.g[t]));
 }
 
 kernel void rfd4p_add_h(LF_ARGS(RfdAddHArgs)) {

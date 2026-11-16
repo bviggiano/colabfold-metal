@@ -316,12 +316,6 @@ kernel void af3_template_geometry(LF_ARGS(TmplGeomArgs)) {
   v += a.pb[p] * a.W1[c] + a.uv[p * 3] * a.W4[c] + a.uv[p * 3 + 1] * a.W5[c] + a.uv[p * 3 + 2] * a.W6[c] + a.bb[p] * a.W7[c];
   a.act[t] += v;
 }
-kernel void af3_scatter_rows(LF_ARGS(ScatterRowsArgs)) {
-  ulong t = LF_INDEX;
-  if (t >= a.rows * a.K) return;
-  int c = a.idx[t];
-  if (c >= 0) a.dense[lf_udiv((uint)t, a.K) * a.width + c] = a.val[t];
-}
 
 // ---------------------------------------------------------------- attention biases
 // a 32 x 32 tile of (i, j) a threadgroup through threadgroup memory: the raw scores read along their own rows (one
@@ -1143,14 +1137,6 @@ kernel void af3_ada_ln(constant AdaLnArgs& a [[buffer(0)]], uint3 tg [[threadgro
     }
   }
 }
-kernel void af3_gather_rows(LF_ARGS(GatherRowsArgs)) {
-  ulong t = LF_INDEX;
-  if (t >= a.rows * a.chunks) return;
-  uint u = (uint)t, chunks = a.chunks, r = lf_udiv(u, chunks), c = u - r * chunks;
-  uint cnt = (uint)a.count, k = lf_udiv(r, cnt), g = r - k * cnt;
-  uint4 v = a.mask[g] != 0.f ? ((device const uint4*)a.in)[((ulong)a.idx[g] + k * a.srcRows) * chunks + c] : uint4(0);
-  ((device uint4*)a.out)[t] = v;
-}
 // a threadgroup a (subset, head): the subset's keys and values staged, a simdgroup a query at a time - lanes over the
 // keys for the scores and the softmax, then over the head's channels for P V; the gate on the way out
 kernel void af3_atom_attention(constant AtomAttnArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
@@ -1564,15 +1550,6 @@ kernel void af3_gated_res_strided(LF_ARGS(GatedResStridedArgs)) {
   float g = a.gate[(ulong)(r - lf_udiv(r, a.period) * a.period) * a.ld + c];
   a.act[t] += a.y[t] * (a.pad ? g : lf_sigmoid(g));
 }
-kernel void af3_add_broadcast(LF_ARGS(AddBroadcastArgs)) {
-  ulong t = LF_INDEX;
-  if ((a.n & 3) == 0 && (a.total & 3) == 0) {
-    uint n4 = (uint)(a.n >> 2);
-    if (t < (a.total >> 2)) ((device float4*)a.x)[t] += ((device const float4*)a.v)[(uint)t - lf_udiv((uint)t, n4) * n4];
-    return;
-  }
-  if (t < a.total) a.x[t] += a.v[t % a.n];
-}
 kernel void af3_broadcast_skip(LF_ARGS(BroadcastSkipArgs)) {
   ulong t = LF_INDEX;
   if (a.C == 128) {
@@ -1673,12 +1650,6 @@ kernel void af3_mask_ln_project3(constant MaskLnProject3Args& a [[buffer(0)]], u
   y0 = simd_sum(y0); y1 = simd_sum(y1); y2 = simd_sum(y2);
   if (lane == 0) { a.upd[row * 3] = y0; a.upd[row * 3 + 1] = y1; a.upd[row * 3 + 2] = y2; }
 }
-kernel void af3_scale_positions(LF_ARGS(ScalePosArgs)) {
-  ulong t = LF_INDEX;
-  if (t >= a.total * 3) return;
-  uint at = lf_udiv((uint)t, 3u), atoms = (uint)a.atoms;
-  a.y[t] = a.x[t] * a.mask[at - lf_udiv(at, atoms) * atoms] * a.in;
-}
 kernel void af3_denoise_out(LF_ARGS(DenoiseOutArgs)) {
   ulong t = LF_INDEX;
   if (t >= a.total * 3) return;
@@ -1707,23 +1678,6 @@ inline float lf_gaussian(ulong seed, uint step, ulong index) {
 kernel void af3_initial_noise(LF_ARGS(InitNoiseArgs)) {
   ulong i = LF_INDEX;
   if (i < a.total) a.x[i] = a.scale * lf_gaussian(a.seeds[i / a.n3], 0, i % a.n3);
-}
-// a threadgroup of 1024 a sample, a fixed reduction order
-kernel void af3_centroid(constant CentroidArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
-                         uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
-                         uint lane [[thread_index_in_simdgroup]]) {
-  threadgroup float part[4][32];
-  device const float* xs = a.x + (ulong)tg.x * a.atoms * 3;
-  float s[4] = {0, 0, 0, 0};
-  for (ulong i = tid; i < a.atoms; i += 1024)
-    if (a.mask[i] != 0.f) { s[0] += xs[i * 3]; s[1] += xs[i * 3 + 1]; s[2] += xs[i * 3 + 2]; s[3] += 1.f; }
-  for (int k = 0; k < 4; ++k) { float v = simd_sum(s[k]); if (lane == 0) part[k][sg] = v; }
-  threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (sg == 0) {
-    float v[4];
-    for (int k = 0; k < 4; ++k) v[k] = simd_sum(part[k][lane]);
-    if (lane < 3) a.c[tg.x * 3 + lane] = v[lane] / (v[3] + 1e-6f);
-  }
 }
 kernel void af3_augment(constant AugmentArgs& a [[buffer(0)]], uint3 tg [[threadgroup_position_in_grid]],
                         uint tid [[thread_index_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]],
@@ -1852,10 +1806,6 @@ kernel void af3_rigid_align(constant RigidAlignArgs& a [[buffer(0)]], uint3 tg [
     out[i * 3 + 1] = al1 + a.coef * (al1 - t[i * 3 + 1]);
     out[i * 3 + 2] = al2 + a.coef * (al2 - t[i * 3 + 2]);
   }
-}
-kernel void af3_euler(LF_ARGS(EulerArgs)) {
-  ulong i = LF_INDEX;
-  if (i < a.n) a.x[i] = a.noisy[i] + a.scale * (a.noisy[i] - a.den[i]);
 }
 
 // ---------------------------------------------------------------- the confidence head
@@ -2591,37 +2541,6 @@ kernel void af3_group_major(LF_ARGS(GroupMajorArgs)) {
   a.out[t] = a.x[src] * m;
   if (a.y && a.outY) a.outY[t] = a.y[src] * m;
 }
-kernel void af3_grouped_permute(LF_ARGS(GroupedPermuteArgs)) {
-  ulong t = LF_INDEX;
-  if ((a.K & 3) == 0) {
-    uint K4 = a.K >> 2;
-    ulong per4 = (ulong)a.G * a.K * K4;
-    const ulong total4 = (ulong)a.bi * a.n * per4;
-    if (t >= total4) return;
-    uint l4, k, g, j, i;
-    if (total4 <= 0xffffffffull) {
-      uint r = lf_udiv((uint)t, K4); l4 = (uint)t - r * K4; uint r2 = lf_udiv(r, a.K); k = r - r2 * a.K;
-      uint r3 = lf_udiv(r2, a.G); g = r2 - r3 * a.G; i = lf_udiv(r3, a.n); j = r3 - i * a.n;
-    } else {
-      l4 = (uint)(t % K4); ulong r = t / K4; k = (uint)(r % a.K); r /= a.K; g = (uint)(r % a.G); r /= a.G;
-      j = (uint)(r % a.n); i = (uint)(r / a.n);
-    }
-    ((device float4*)a.out)[t] = ((device const float4*)a.P)[(ulong)g * ((ulong)a.bi * a.K * a.n * K4) + (((ulong)i * a.K + k) * a.n + j) * K4 + l4];
-    return;
-  }
-  ulong per = (ulong)a.G * a.K * a.K;
-  const ulong total = (ulong)a.bi * a.n * per;
-  if (t >= total) return;
-  uint l, k, g, j, i;   // (32-bit division where the index fits: the 64-bit one is slow)
-  if (total <= 0xffffffffull) {
-    uint r = lf_udiv((uint)t, a.K); l = (uint)t - r * a.K; uint r2 = lf_udiv(r, a.K); k = r - r2 * a.K;
-    uint r3 = lf_udiv(r2, a.G); g = r2 - r3 * a.G; i = lf_udiv(r3, a.n); j = r3 - i * a.n;
-  } else {
-    l = (uint)(t % a.K); ulong r = t / a.K; k = (uint)(r % a.K); r /= a.K; g = (uint)(r % a.G); r /= a.G;
-    j = (uint)(r % a.n); i = (uint)(r / a.n);
-  }
-  a.out[t] = a.P[(ulong)g * ((ulong)a.bi * a.K * a.n * a.K) + (((ulong)i * a.K + k) * a.n + j) * a.K + l];
-}
 kernel void af3_grouped_permute_ln(constant GroupedPermuteLnArgs& a [[buffer(0)]],
                                    uint3 tg [[threadgroup_position_in_grid]], uint3 ng [[threadgroups_per_grid]],
                                    uint sg [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
@@ -2725,10 +2644,6 @@ kernel void af3_grouped_permute_ln(constant GroupedPermuteLnArgs& a [[buffer(0)]
     if (a.outH) a.outH[row * per + c] = (half)v;
     else a.out[row * per + c] = v;
   }
-}
-kernel void af3_scale_h(LF_ARGS(ScaleHArgs)) {
-  ulong t = LF_INDEX;
-  if (t < a.n) a.y[t] = a.s * (float)a.x[t];
 }
 kernel void af3_chai_atom_pair(LF_ARGS(ChaiAtomPairArgs)) {
   ulong t = LF_INDEX;
