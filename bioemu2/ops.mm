@@ -2,7 +2,6 @@
 // the pair track's two updates in AF3's layout (cuda/bioemu2/src/net.cuh and trunk.cuh's trimul are the reading).
 #include "bioemu2.h"
 #include <cmath>
-#include <map>
 
 Dims D_;
 bool HALF = true;
@@ -64,7 +63,7 @@ void silu(const float* x, float* y, size_t n) { run1d("be2_unary", n, Be2UnaryAr
 // on every job: they are properties of the weights. /64 puts the ceiling at 4.2 M, 15x past the worst, and is exact -
 // a power of two, folded into fc2's rows of the derived weight (fc2 / 64 in float16: a weight under 3.9e-3 goes
 // subnormal, its error then 3.8e-6, a thousandth of the int5 step it already carries) and undone by fc3's alpha
-static const float SWIGLU_SCALE = getenv("BE2_SWIGLU_SCALE") ? (float)atof(getenv("BE2_SWIGLU_SCALE")) : 64.f;   // (an arm, BE2_SWIGLU_SCALE)
+static const float SWIGLU_SCALE = 64.f;
 static const half* swigluWeight(const std::string& p, int C, int I) {
   return M.derived<half>("swiglu:" + p, (size_t)C * 2 * I, [&](half* out) {
     run("be2_swiglu_weight", Grid{(uint32_t)((I + 31) / 32), (uint32_t)((C + 31) / 32), 1}, 256,
@@ -153,17 +152,6 @@ void transition(const float* x, float* out, size_t rows, int C, const std::strin
     linT(xin + r0 * ld, p + "fc1/weight", h1, r, C, I, 0.f, ld);
     linT(xin + r0 * ld, p + "fc2/weight", h2, r, C, I, 0.f, ld);
     run1d("be2_silu_mul", r * I, Be2SiluMulArgs{h1, h2, h1, r * I});
-    // (a measurement: the largest SwiGLU product a module class reaches, printed at exit - with --f32 only, the one arm
-    // that holds the product in float; the fast arm never materialises it, so it prints nothing there)
-    if (getenv("BE2_SWIGLU_MAX")) {
-      static std::map<std::string, float> worst;
-      static bool hooked = false;
-      if (!hooked) { hooked = true; atexit([] { for (auto& [k, v] : worst) fprintf(stderr, "swiglu max %-40s %.6g\n", k.c_str(), v); }); }
-      const std::vector<float> v = download(h1, r * I);
-      float m = 0; for (float x : v) m = std::max(m, fabsf(x));
-      std::string k = p; for (char& ch : k) if (isdigit((unsigned char)ch)) ch = '#';
-      worst[k] = std::max(worst[k], m);
-    }
     // (🔴 the SwiGLU product is unbounded: 87,750 in the atom stream's transition at 6MRR - cuda/bioemu2's note - past
     // float16's 65,504, so fc3 multiplies it in float against the half weight rather than rounding it to inf)
     linT(h1, p + "fc3/weight", out + r0 * Co, r, I, Co, residual ? 1.f : 0.f, 0, 0, true);
@@ -279,12 +267,6 @@ void pairTransition(float* z, size_t rows, int C, const std::string& p, const fl
     layerNorm(z + r0 * C, xn, r, C, Wf(p + "inputLayerNormScale"), Wf(p + "inputLayerNormOffset"));
     linA(xn, p + "transition1", h, r, C, 2 * I);
     run1d("be2_swiglu_blocked", r * I, Be2SwigluBlockedArgs{h, g, r, (uint)I, 0});
-    if (getenv("BE2_SWIGLU_MAX")) {
-      static float worst = 0;
-      static bool hooked = false;
-      if (!hooked) { hooked = true; atexit([] { fprintf(stderr, "swiglu max %-40s %.6g\n", "pair transitions (msa/, pairmixer/)", worst); }); }
-      for (float x : download(g, r * I)) worst = std::max(worst, fabsf(x));
-    }
     linA(g, p + "transition2", z + r0 * C, r, I, C, 1.f);
   }
 }

@@ -468,16 +468,12 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
     // structures and not a reframing: `in/caNm`'s own consecutive-CA is median 22.99 A where the CA slot's is
     // **3.80 A**, and against the reference's own `gen/s0Bb` they sit 20.30 A and 10.54 A. The wrong one still
     // produced a plausible chain, which is why no geometry check caught it for either corrupted mode.
-    // `LOCALFOLD_RFD4P_X1_CANM=1` restores the old read, as the arm that measures this.
-    static const bool x1FromSample = getenv("LOCALFOLD_RFD4P_X1_CANM")
-                                     && atoi(getenv("LOCALFOLD_RFD4P_X1_CANM")) != 0;
-    const float* caNm = x1FromSample ? M.hostF("in/caNm") : nullptr;
-    const float* coorsNm = x1FromSample ? nullptr : M.hostF("e/coorsNm");
+    const float* coorsNm = M.hostF("e/coorsNm");
     std::vector<float> x1BbHost((size_t)n * 3, 0.f);
     for (int i = 0; i < n; ++i)
       if (emitBb[i] != 0)
         for (int k = 0; k < 3; ++k)
-          x1BbHost[(size_t)i * 3 + k] = x1FromSample ? caNm[i * 3 + k] : coorsNm[((size_t)i * 37 + 1) * 3 + k];
+          x1BbHost[(size_t)i * 3 + k] = coorsNm[((size_t)i * 37 + 1) * 3 + k];
 
     // and the corruption: (1 - t) x0 + t x1, the backbone's x0 offset per molecule first
     std::vector<float> x0Bb((size_t)n * 3), x0Ll((size_t)n * latent);
@@ -580,12 +576,9 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
   float* s = sAct;
   Z z = zAct;
 
-  // --profile: every labelled dispatch in its own command buffer, its GPU time summed by label - an
-  // upper bound, for proportions. One step is profiled rather than all sixty: they are the same work.
-  const int profileStep = profiling() ? (int)(getenv("LOCALFOLD_RFD4P_PROFILE_STEP")
-                                                  ? atoi(getenv("LOCALFOLD_RFD4P_PROFILE_STEP"))
-                                                  : steps - 1)
-                                      : -1;
+  // --profile: every labelled dispatch in its own command buffer, its GPU time summed by label - an upper bound,
+  // for proportions. One step, the last, is profiled rather than all sixty: they are the same work.
+  const int profileStep = profiling() ? steps - 1 : -1;
   // 🔴 EVERY `M.hostI`/`M.hostF` IS A `sync()`, SO ONE INSIDE THE STEP LOOP SERIALISES THE HOST AND THE GPU.
   // `Model::hostI` is `i(name); sync(); host(p)` - it drains the queue before handing back a host pointer,
   // which is right for a gate reading a tensor once and wrong sixty times a generation. These three are
@@ -719,28 +712,6 @@ int generate(const std::string& genDir, const std::string& outPath, int designs,
       }
     }
     if (st == profileStep) profileReport("one sampler step", 24);
-    // LOCALFOLD_RFD4P_TRACE=1: a checksum of the state after every step, which is how a divergence between two
-    // runs of one input is located - the step it first appears at says whether the difference came in with the
-    // features or grew in the trunk.
-    if (st == 0 && getenv("LOCALFOLD_RFD4P_TRACE")) {
-      // the addresses themselves, because metal/core's GEMM chooses its epilogue by their alignment: a run whose
-      // buffers land differently takes different kernels, and this is how that is seen rather than inferred
-      printf("  trace addr: seqF %%16=%zu pairF %%16=%zu cond0 %%16=%zu s %%16=%zu z %%16=%zu "
-             "in/seq %%16=%zu w/first %%16=%zu\n",
-             (size_t)((uintptr_t)seqF % 16), (size_t)((uintptr_t)pairF % 16), (size_t)((uintptr_t)cond0Buf % 16),
-             (size_t)((uintptr_t)s % 16), (size_t)((uintptr_t)(z.h ? (void*)z.h : (void*)z.f) % 16),
-             (size_t)((uintptr_t)M.f("in/seq") % 16),
-             (size_t)((uintptr_t)M.f("w/nn.cond_factory.linear_out.weight") % 16));
-    }
-    if (getenv("LOCALFOLD_RFD4P_TRACE")) {
-      sync();
-      const float* xb = (const float*)host(xBb);
-      const float* xl = (const float*)host(xLl);
-      double a = 0, b = 0;
-      for (size_t k = 0; k < (size_t)n * 3; ++k) a += (double)xb[k] * (k + 1);
-      for (size_t k = 0; k < (size_t)n * latent; ++k) b += (double)xl[k] * (k + 1);
-      printf("  trace step %d: bb %.17g ll %.17g\n", st, a, b);
-    }
 
     // the resampled target comes AFTER both modalities have stepped, and not after the last step, where the
     // clean target is used as it is

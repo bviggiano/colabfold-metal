@@ -196,23 +196,18 @@ void freeDenoiser(Denoiser& d) {
 // 200 steps on an M5. 🔴 Z NEVER LEAVES THE FLOAT TILE: the combine and the SwiGLU are its GEMM's epilogue
 // (gemmCouplingCombine). Built first with Z stored, it lost precision in half and its speed in float. Every product here is on the blocks-of-8 weight, so u's b half is fc2 / 64 as
 // gemmSwiglu's, and fc3 scales it back. Off the matrix units the unsplit mixer is the only path
-// (BE2_COUPLING_SPLIT: 0 never, 1 always, unset - the rule below)
-static const int COUPLING_SPLIT = getenv("BE2_COUPLING_SPLIT") ? atoi(getenv("BE2_COUPLING_SPLIT")) : -1;
 // 🔴 THE SPLIT'S Qa | Qq | B IS A COST A LAYER THAT THE SAMPLES DO NOT SHARE OUT: (T + 1) x 2I x (Dt + Ca + Dc), twice
-// (hi | lo), against the unsplit mixer's samples N x 2I x Dc. Taken where its multiply-adds, times SPLIT_MARGIN (its
+// (hi | lo), against the unsplit mixer's samples N x 2I x Dc. Taken where its multiply-adds, times a margin of 1.5 (its
 // kernels' lower efficiency, measured), are fewer than the unsplit's
 static bool splitPays(int samples, int T, int N, int Dt, int Ca) {
-  if (COUPLING_SPLIT >= 0) return COUPLING_SPLIT != 0;
   const double Dc = Dt + Ca, RN = (double)samples * N, RT = (double)samples * T, R = T + 1.0;
   const double unsplit = RN * Dc, split = 2 * R * (Dt + Ca + Dc) + RT * Dt + RN * 2 * Ca;
   // (measured, 68 tokens x 100 steps on an M5, unsplit / split: 1 sample 2.36 / 2.64 s, 2 3.56 / 3.52 - with the
   // combine in registers; before it 2 was 3.67 / 3.70 - the ratio below 1.16 and 1.60 there: the line between 1 and 2)
-  static const double margin = getenv("BE2_SPLIT_MARGIN") ? atof(getenv("BE2_SPLIT_MARGIN")) : 1.5;
+  const double margin = 1.5;
   return split * margin < unsplit;
 }
 static const half* csPairs(const std::string& p, int Dc, int I) {
-  static const bool staged = getenv("BE2_CS_STAGED") && atoi(getenv("BE2_CS_STAGED")) != 0;
-  if (staged) return swigluPairs(p, Dc, I);
   return M.derived<half>("csP2b:" + p, (size_t)Dc * 2 * I, [&](half* out) {
     run("be2_cs_wq2", Grid{(uint32_t)((I + 31) / 32), (uint32_t)((Dc + 31) / 32), 1}, 256,
         Be2CsWqArgs{M.h("w/" + p + "fc1/weight"), M.h("w/" + p + "fc2/weight"), out, (uint)Dc, (uint)I,
@@ -228,14 +223,10 @@ static void couplingSplit(const float* a, float* q, const float* cqc, const int*
   // 🔴 Xq IS TWO HALVES, [hi | lo], against W_q stacked twice (K 128 -> 256, free here): in one half the split read
   // 9.7e-3 at sigma 1 and 2.7e-4 at 0.05 against webgpu/bioemu2's float32 arm, where unsplit reads 3.3e-3 and 4.0e-5;
   // hi | lo gives 3.1e-3 and 3.5e-5. Xa in one half costs nothing measurable (hi | lo there: 9.6e-3, 2.6e-4)
-  // (in blocks of 2 - be2_cs_wq2 - so the combine runs in the vector epilogue's registers; BE2_CS_STAGED=1 the control,
-  // the blocks-of-8 rows and a staged float tile)
-  static const bool staged = getenv("BE2_CS_STAGED") && atoi(getenv("BE2_CS_STAGED")) != 0;
+  // (in blocks of 2 - be2_cs_wq2 - so the combine runs in the vector epilogue's registers; the blocks-of-8 rows and a
+  // staged float tile were the control, since removed)
   const size_t wq = (size_t)Ca * 2 * I;
-  const half* wQ = staged ? M.derived<half>("csQ2:" + p, 2 * wq, [&](half* out) {
-    copy2d(out, wq * 2, w12 + (size_t)Dt * 2 * I, wq * 2, wq * 2, 1);
-    copy2d(out + wq, wq * 2, w12 + (size_t)Dt * 2 * I, wq * 2, wq * 2, 1);
-  }) : M.derived<half>("csQ2b:" + p, 2 * wq, [&](half* out) {
+  const half* wQ = M.derived<half>("csQ2b:" + p, 2 * wq, [&](half* out) {
     copy2d(out, wq * 2, w12 + (size_t)Dt * 2 * I, wq * 2, wq * 2, 1);
     copy2d(out + wq, wq * 2, w12 + (size_t)Dt * 2 * I, wq * 2, wq * 2, 1);
   });
@@ -271,7 +262,7 @@ static void couplingSplit(const float* a, float* q, const float* cqc, const int*
     G.label = "coupling P"; gemm(G); }
   run("be2_cs_atom", rowsGrid(RN), 256, Be2CsAtomArgs{q, tstats, cqc, Iin("token_idx_at_atom"), Iin("atom_pad_mask"), atomTok,
                                                     stats, xq, (u64)RN, (uint)N, (uint)T, (uint)Ca, (uint)Dt, (uint)ldc, 0});
-  if (!gemmCouplingCombine(xq, wQ, g, RN, 2 * Ca, I, stats, P, QB, !staged)) die("BioEmu2: the coupling split off the matrix units");
+  if (!gemmCouplingCombine(xq, wQ, g, RN, 2 * Ca, I, stats, P, QB, true)) die("BioEmu2: the coupling split off the matrix units");
   transitionFc3(g, q, RN, I, p, false, cqc + 2 * Dc, ldc, atomTok);      // (q += gamma_q s_to_q, in fc3's epilogue)
 }
 
@@ -279,8 +270,7 @@ static void couplingSplit(const float* a, float* q, const float* cqc, const int*
 // Every layer's four adaLN MLPs - silu(LN(c) w + b) . cond_2 + bias - read the SAME rows (the call's cond), and only
 // LN's affine and the two linears are the layer's: so a group of layers' are one batched GEMM a kind (metal/core's
 // pointer-array batch, each layer's own weight - nothing stacked but the small vectors), where each was a 68-row GEMM
-// of its own (7% of the sampler in the profile). The fast arm's; BE2_BATCH_COND=0 the control
-static const bool BATCH_COND = !getenv("BE2_BATCH_COND") || atoi(getenv("BE2_BATCH_COND")) != 0;
+// of its own (7% of the sampler in the profile). The fast arm's
 struct CondKind { const char* key; std::string (*prefix)(int); int rowsExtra; const char *l0, *l2; };
 static std::string atomPrefix(int l) { return SM + "layers/" + num(l) + "/atom_block/transformer_layer/"; }
 static std::string tokPrefix(int l) { return SM + "layers/" + num(l) + "/token_block/"; }
@@ -405,7 +395,7 @@ void denoise(const Denoiser& d, const float* x, float sigma, float* den, const f
   float* qsn = HALF ? nullptr : scratch<float>("be2.dn.qsn", RT * Dc);
   // the conditioning in groups of layers (condGroup) - as many as fit 64 MiB, all 16 at 68 tokens
   const int outC[4] = {6 * Ca, 6 * Dt, 2 * Dc + Ca, 2 * Dc + Dt};
-  const bool batchCond = HALF && BATCH_COND;
+  const bool batchCond = HALF;
   const size_t perLayer = ((size_t)(T + 1) * (outC[0] + outC[2]) + (size_t)T * (outC[1] + outC[3])) * 4;
   const int G = batchCond ? (int)std::max<size_t>(1, std::min<size_t>(d.layers, ((size_t)64 << 20) / perLayer)) : 1;
   const int I = dimW(SM + "layers/0/coupling/s_to_q_mixer/fc1/weight", 0), ldc = 2 * Dc + Ca;
@@ -431,10 +421,9 @@ void denoise(const Denoiser& d, const float* x, float sigma, float* den, const f
     // built, and read them uninitialised (only where K < the step count: 68 tokens takes all 200 either way)
     if (SIGMA_MAX_K <= 0) {
       const size_t stepBytes = (size_t)d.layers * (perLayer + R * 4 * I * 4);
-      // (as many steps as 448 MB holds; BE2_COND_STEPS=K sets K, 1 the per-step control)
-      const int envK = getenv("BE2_COND_STEPS") ? std::max(1, atoi(getenv("BE2_COND_STEPS")))
-                                                : std::max(1, std::min(steps, (int)(((size_t)448 << 20) / std::max<size_t>(stepBytes, 1))));
-      const int batches = std::max(1, (steps + envK - 1) / envK);
+      // (as many steps as 448 MB holds)
+      const int maxK = std::max(1, std::min(steps, (int)(((size_t)448 << 20) / std::max<size_t>(stepBytes, 1))));
+      const int batches = std::max(1, (steps + maxK - 1) / maxK);
       SIGMA_MAX_K = std::max(1, (steps + batches - 1) / batches);
     }
     for (int k = 0; k < 4; ++k)
@@ -785,7 +774,6 @@ void prepareWeights() {
       if (hasW(CK.prefix(0) + l0n + "/bias")) stackedVectors(CK.key, CK, (l0n + "/bias").c_str(), layers, Dt);
       if (hasW(CK.prefix(0) + l2n + "/bias")) stackedVectors(CK.key, CK, (l2n + "/bias").c_str(), layers, outC[k]);
     }
-    static const bool staged = getenv("BE2_CS_STAGED") && atoi(getenv("BE2_CS_STAGED")) != 0;
     for (int l = 0; l < layers; ++l) {
       qkvgWeight(ab(l), Ca);
       const std::string ast = atomPrefix(l) + "transition/", tst = tokPrefix(l) + "transition/";
@@ -798,7 +786,7 @@ void prepareWeights() {
       if (gemmExtendedEpilogues()) {      // (the coupling split's weights, where it runs)
         const half* w12 = csPairs(s2q, Dc, I);
         const size_t wq = (size_t)Ca * 2 * I;
-        M.derived<half>((staged ? "csQ2:" : "csQ2b:") + s2q, 2 * wq, [&](half* out) {
+        M.derived<half>("csQ2b:" + s2q, 2 * wq, [&](half* out) {
           copy2d(out, wq * 2, w12 + (size_t)Dt * 2 * I, wq * 2, wq * 2, 1);
           copy2d(out + wq, wq * 2, w12 + (size_t)Dt * 2 * I, wq * 2, wq * 2, 1);
         });

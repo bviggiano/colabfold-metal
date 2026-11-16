@@ -53,7 +53,7 @@ struct RopeTableArgs { CP(float) pos; CP(int) uid; DP(float) cosT; DP(float) sin
 struct SiluArgs { CP(float) x; DP(float) y; DP(half) yh; u64 n; };
 struct SwigluArgs { CP(float) h; DP(float) g; uint rows, F; };
 struct RmsModArgs { DP(float) x; CP(float) mod; DP(float) y; DP(half) yh; CP(float) resD; uint rows, C, shift, scale, resWhich, pad; };
-struct QkvPrepArgs { DP(float) qkv; CP(float) cosT; CP(float) sinT; uint A, C, heads, bf16, ld, pad; };
+struct QkvPrepArgs { DP(float) qkv; CP(float) cosT; CP(float) sinT; uint A, C, heads, ld; };
 struct SwaArgs { CP(float) qkv; CP(int) valid; DP(float) ctx; uint nValid, C, halfWindow; float scale; uint ld, pad; DP(half) outH; };
 struct GateLiveArgs { DP(float) ctx; CP(float) gate; CP(float) mask; DP(half) outH; uint A, C, ld, pad; };
 struct GatedAddArgs { DP(float) x; CP(float) mod; CP(float) d; uint A, C, which, pad; };

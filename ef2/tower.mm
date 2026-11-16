@@ -169,7 +169,6 @@ void languageModel(const Esmc& e, const int* ids, const int* seq, const int* tok
   const bool wide = [&] {
     std::vector<float> h = download(s, (size_t)T * P);
     float m = 0; for (float v : h) m = std::max(m, std::fabs(v));
-    if (getenv("EF2_STARTUP")) printf("language model: per-token states up to %.1f\n", m);
     return m > 90.f;
   }();
   int bi = std::max(1, std::min(T, (int)(((size_t)32 << 20) / ((size_t)T * 2 * P * (wide ? 2 : 1)))));

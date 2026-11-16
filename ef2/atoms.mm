@@ -8,7 +8,6 @@
 //   among the valid atoms; out = (ctx * live * sigmoid(input @ attnGate)) @ attnOut
 #include "ef2.h"
 
-bool ATOM_BF16 = true;
 int INPUTS_HALF_WINDOW = 64;
 static constexpr int ATOM_FEATURES = 389;
 
@@ -99,7 +98,7 @@ static void swaBlock(const AtomCtx& a, float* x, const float* sc, const half* sc
       gemm(G);
     }
     run("ef2_qkv_prepare", rowsOf8(C == 128 && a.heads == 4 ? A : A * a.heads), 256,
-        QkvPrepArgs{qkvg, a.cosT, a.sinT, (uint)A, (uint)C, (uint)a.heads, ATOM_BF16 ? 1u : 0u, (uint)(4 * C), 0});
+        QkvPrepArgs{qkvg, a.cosT, a.sinT, (uint)A, (uint)C, (uint)a.heads, (uint)(4 * C)});
     half* ctxh = a.ctxh ? a.ctxh : scratch<half>("atom.ctxh", A * C);
     if (!a.ctxh && a.nValid < (int)A) fill(ctxh, 0, A * C * sizeof(half));
     if (a.nValid)
@@ -135,7 +134,7 @@ static void swaBlock(const AtomCtx& a, float* x, const float* sc, const half* sc
   run("ef2_rms_modulate", rowsOf8(A), 256, RmsModArgs{x, mod, xm, nullptr, nullptr, (uint)A, (uint)C, 0, 1, 0, 0});
   lin(xm, B + "qkv", qkv, A, C, 3 * C);
   run("ef2_qkv_prepare", rowsOf8(C == 128 && a.heads == 4 ? A : A * a.heads), 256,
-      QkvPrepArgs{qkv, a.cosT, a.sinT, (uint)A, (uint)C, (uint)a.heads, ATOM_BF16 ? 1u : 0u, (uint)(3 * C), 0});
+      QkvPrepArgs{qkv, a.cosT, a.sinT, (uint)A, (uint)C, (uint)a.heads, (uint)(3 * C)});
   if (a.nValid)
     run("ef2_swa", Grid{(uint32_t)((a.nValid + 31) / 32), (uint32_t)a.heads, 1}, 128,
         SwaArgs{qkv, a.valid, ctx, (uint)a.nValid, (uint)C, (uint)std::min(halfWindow, (int)A), 1.f / sqrtf(32.f), (uint)(3 * C), 0, nullptr});

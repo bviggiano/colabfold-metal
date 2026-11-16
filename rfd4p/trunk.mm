@@ -326,17 +326,16 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
     // 7.6% of a whole design, measured by skipping its dispatch. metal/core's `gemmTriGate` is that epilogue
     // (it is what af3's and bioemu2's triangles run) and the only thing that had kept this port out of it was a
     // host wrapper setting the contraction's depth from the channel count; it takes an input width now, so
-    // 384 in and 256 out goes through. `LOCALFOLD_RFD4P_TRI_FUSED=0` is the two-step control.
-    static const bool fused = !getenv("LOCALFOLD_RFD4P_TRI_FUSED") ||
-                              atoi(getenv("LOCALFOLD_RFD4P_TRI_FUSED")) != 0;
+    // 384 in and 256 out goes through. The two-step form below is what the bias, `--f32` and a device without the
+    // matrix units take.
     // ...and not for the bias, whose [4T] f32 order the epilogue takes but no checkpoint has, nor for `--f32`,
     // whose whole point is that the arithmetic is float where this epilogue's operands are half - nor off the
     // matrix units: the weight below is QUARTERED, which only that path reads (gemmTriGate dies on it elsewhere,
     // which is what every design on an M2 did)
-    if (fused && HALF && !anyBias && triQuartersApply(T)) {
+    if (HALF && !anyBias && triQuartersApply(T)) {
       // 🔴 AND ROW-BLOCKING THIS GEMM IS WORTH 10.8% STANDALONE AND **ZERO** HERE, which is the measurement
       // that closes the biggest item in a step rather than a change to it. Its rate on this M5 is not flat in
-      // the row count: standalone on the shape itself (`metal/bench 1024 <rows> 384 0,1000000`) 4050 rows run
+      // the row count: standalone on the shape itself (the bench of the time, `metal/bench 1024 <rows> 384` with its numeric arms `0,1000000`, since replaced by named ones) 4050 rows run
       // at 11.10 TFLOP/s, 8100 at 11.82, 10800 at 11.88, 16200 at 10.34 and the whole 32400 at 10.57 - so one
       // call over every pair looks like it leaves 11% on the table, and interleaved it really does: three
       // rounds of 2.406/2.403/2.401 ms whole against 2.145/2.139/2.148 for 3 x 10800, **+10.8/+11.0/+10.5%**.
@@ -347,7 +346,7 @@ static bool triangle(const std::string& prefix, Z z, bool outgoing, const half* 
       //
       // In the trunk it is worth **+0.1%, +0.0%, +0.0%** a pass (ABBA, n = 180, GPU-busy a pass, control sd
       // 0.27%). Reverted, numbers kept. AND THE REASON IS THE USEFUL PART, because it was already measured
-      // before the change: `LOCALFOLD_DUP="triangle gate"` prices these 14 calls at **31.2 ms** a pass, where
+      // before the change: core's duplication knob of the time (`LOCALFOLD_DUP="triangle gate"`, since removed) priced these 14 calls at **31.2 ms** a pass, where
       // 14 x 25.48 GFLOP at the standalone bench's own 10.67 TFLOP/s on this shape is **33.4 ms**. The kernel
       // in situ was ALREADY running at 11.43 TFLOP/s - above the rate the isolated benchmark of the identical
       // multiply achieves - because the trunk keeps enough other work in flight to hide exactly the

@@ -18,25 +18,26 @@
 extern const char* PORT_SOURCE;
 
 namespace {
-struct Opts { std::string dir, out = "fold.pdb", frames; uint64_t seed = 0; SamplerSettings sampler; bool stepsGiven = false, profile = false; };
+// passes: the trunk's (0: the checkpoint's recycles + 1, else 4)
+struct Opts { std::string dir, out = "fold.pdb", frames; uint64_t seed = 0; SamplerSettings sampler; int passes = 0;
+              bool stepsGiven = false, profile = false; };
 
 double ms(double since) { return (now() - since) * 1e3; }
-void mem(const char* at) {
-  if (!getenv("LOCALFOLD_MEM")) return;
+void mem(const char* at) {        // (--mem: core's memoryReport)
+  if (!memoryReport()) return;
   mt::sync();
   printf("  memory %-22s %6.2f GB held (scratch %.2f, weights %.2f)\n", at, allocated() / 1e9, scratchHeld() / 1e9, M.weightBytes() / 1e9);
 }
 
 // the fit check's factors, measured on the M5 at 522 and 1044 residues: the language model's stage holds the tower and
 // its f32 pair (1.25 a pair byte and 0.1 GB), the trunk's has given the tower back (where its blocks run half 3.56 a pair
-// byte since each update emits its next norm over its own input - 4.06 with a second buffer for it -, 5.14 where they run
-// float: LOCALFOLD_HALF_PAIR=0) - the larger stage is the peak
+// byte since each update emits its next norm over its own input - 4.06 with a second buffer for it -, 5.14 where they ran
+// float, a control arm since removed) - the larger stage is the peak
 static const double EF2_PAIR_SLOW = 5.3;
 static double ef2Peak(double held, double tower, double pair, bool parcae) {
   // (the released models' recycle: the float pair's blocks, and two pairs more - the language model's, kept for every
   // pass, and its injection - not measured, counted)
-  static const bool halfPair = !getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0;
-  return std::max(held + 1.25 * pair + 0.1e9, held - tower + (parcae ? EF2_PAIR_SLOW + 2 : halfPair ? 3.7 : EF2_PAIR_SLOW) * pair);
+  return std::max(held + 1.25 * pair + 0.1e9, held - tower + (parcae ? EF2_PAIR_SLOW + 2 : 3.7) * pair);
 }
 bool KEEP_TOWER = false;      // (--serve: the next job reads it again)
 int foldInput(const Opts& o) {
@@ -89,9 +90,6 @@ int foldInput(const Opts& o) {
   // (read once: a process that folds once gives it back - 1.2 GB of ESM-C 600M; a blob tower's matrices are its mapped
   // codes, no allocation, and its few float tensors stay)
   if (!KEEP_TOWER && !blobTower) M.unloadBundle("c");
-  if (getenv("EF2_SAVE_LMZ")) {
-    auto h = download(lmZ, (size_t)T * T * C); FILE* f = fopen(getenv("EF2_SAVE_LMZ"), "wb"); fwrite(h.data(), 4, h.size(), f); fclose(f);
-  }
   // the inputs embedder
   int A = (int)M.meta("meta/atoms"), Si = (int)M.meta("meta/singleInputs");
   float* sInputs = allocT<float>((size_t)T * Si);
@@ -103,25 +101,17 @@ int foldInput(const Opts& o) {
   // z_init and the trunk
   float* zi = allocT<float>((size_t)T * T * C);
   zInit(T, C, sInputs, Si, parcae ? nullptr : lmZ, zi);
-  auto save = [](const char* path, const float* x, size_t n) {      // (comparison aids: raw float32)
-    auto h = download(x, n); FILE* f = fopen(path, "wb"); fwrite(h.data(), 4, h.size(), f); fclose(f);
-  };
-  if (getenv("EF2_SAVE_ZINIT")) {               // z_init, and beside it (".s") s_inputs - the MSA encoder's two inputs
-    save(getenv("EF2_SAVE_ZINIT"), zi, (size_t)T * T * C);
-    save((std::string(getenv("EF2_SAVE_ZINIT")) + ".s").c_str(), sInputs, (size_t)T * Si);
-  }
   if (M.meta("meta/msaBlocks", 0) > 0) {        // the full ESMFold2: the alignment's encoder over z_init, which it replaces
     double m0 = now();
     msaEncode(zi, sInputs, T, C, Si, o.seed);
     mt::sync();
     printf("msa encoder %.1f ms (%d rows)\n", ms(m0), std::min((int)M.meta("meta/msa_depth"), (int)M.meta("meta/msaMaxDepth")));
-    if (getenv("EF2_SAVE_INJECT")) save(getenv("EF2_SAVE_INJECT"), zi, (size_t)T * T * C);
   }
   if (!parcae) { release(lmZ); lmZ = nullptr; }
   float* z = allocT<float>((size_t)T * T * C);
   t0 = now();
   if (o.profile) profileStart();
-  int loops = getenv("EF2_PASSES") ? atoi(getenv("EF2_PASSES")) : M.has("meta/loops") ? (int)M.meta("meta/loops") + 1 : 4;
+  int loops = o.passes > 0 ? o.passes : M.has("meta/loops") ? (int)M.meta("meta/loops") + 1 : 4;
   foldingTrunk(T, C, zi, z, loops, lmZ, o.seed);
   if (lmZ) { release(lmZ); lmZ = nullptr; }
   mt::sync();
@@ -130,9 +120,6 @@ int foldInput(const Opts& o) {
   mem("trunk");
   release(zi);
   releaseScratch({"ftri.", "ftr.", "frec.", "eln.", "trunk.", "zi."});     // (eln.: the emitted norm, held through the sampler before)
-  if (getenv("EF2_SAVE_PAIR")) {
-    auto h = download(z, (size_t)T * T * C); FILE* f = fopen(getenv("EF2_SAVE_PAIR"), "wb"); fwrite(h.data(), 4, h.size(), f); fclose(f);
-  }
   // the contact map, then the sampler
   std::vector<float> contacts = contactMap(z, T, C);
   releaseScratch({"dg."});
@@ -206,6 +193,18 @@ int foldInput(const Opts& o) {
 
 
 bool DETACH = false;
+// 🔴 ONE PRECISION PATH: the shared front end hands a fold --fast, or --exact where the command names it, and there is
+// no float32 path here to give --exact - refused rather than folded on the half path under its name
+void refuseExact() {
+  fprintf(stderr, "Error: --exact: ef2 on Metal has one precision path (half storage, float32 accumulation)\n");
+}
+// --passes=N: the trunk's passes (N >= 1: anything else would have been the checkpoint's in silence)
+bool passesFlag(const char* a, int& passes) {
+  passes = atoi(a + 9);
+  if (passes >= 1) return true;
+  fprintf(stderr, "--passes=N takes N >= 1\n");
+  return false;
+}
 int foldMain(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: cf-ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb]\n"); return 1; }
   std::string foldBundle, esmcBundle, serveDir;
@@ -222,12 +221,14 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--frames=", 9)) o.frames = a + 9;
     else if (!strncmp(a, "--serve=", 8)) serveDir = a + 8;
     else if (!strncmp(a, "--wait-input", 12)) waitInput = true;
+    else if (!strncmp(a, "--passes=", 9)) { if (!passesFlag(a, o.passes)) return 1; }
     else if (!strcmp(a, "--profile")) o.profile = true;
     else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (!strcmp(a, "--detach-output")) DETACH = true;
-    else if (!strcmp(a, "--atom-f32")) ATOM_BF16 = false;
     else if (!strncmp(a, "--inputs-window=", 16)) { int w = atoi(a + 16); INPUTS_HALF_WINDOW = w > 0 ? w / 2 : 1 << 30; }
-    else if (!strcmp(a, "--fast") || !strncmp(a, "--warm=", 7) || !strcmp(a, "--no-tower16") || !strcmp(a, "--no-sampler16")) {}
+    else if (!strcmp(a, "--exact")) { refuseExact(); return 1; }
+    // (--fast: the one path; --no-fp8: Apple GPUs have no FP8; --warm=: the front end's, read by nothing here)
+    else if (!strcmp(a, "--fast") || !strcmp(a, "--no-fp8") || !strncmp(a, "--warm=", 7)) {}
     else if (!strncmp(a, "--weights=", 10)) die("--weights (cuda/ef2's exported file) is not read here: --fold-bundle and --esmc-bundle");
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
@@ -271,20 +272,15 @@ int foldMain(int argc, char** argv) {
   prepareAtomWeights();
   prepareDiffusionWeights();
   // the tower's block matrices kept as their codes and expanded a GEMM at a time where the tower as float16 would pass
-  // 4 GB (ESM-C 6B: 12.3 GB; 600M is 1.2) - LOCALFOLD_TOWER_RESIDENT=1 forces it, =0 refuses it
+  // 4 GB (ESM-C 6B: 12.3 GB; 600M is 1.2)
   auto residentTower = [](const std::string& n, size_t) {
-    static const int forced = getenv("LOCALFOLD_TOWER_RESIDENT") ? atoi(getenv("LOCALFOLD_TOWER_RESIDENT")) : -1;
     if (n.rfind("c/blocks/", 0) != 0) return false;
-    if (forced >= 0) return forced > 0;
     double width = M.meta("meta/width", 0), layers = M.meta("meta/layers", 0);
     return layers * 12 * width * width * 2 > 4e9;      // (qkv 3, attn_out 1, fc1 ~5.3, fc2 ~2.7: ~12 C^2 a block)
   };
-  if (getenv("EF2_STARTUP")) { mt::sync(); printf("folding model up %.0f ms (%.2f GB)\n", ms(tStart), M.weightBytes() / 1e9); }
   // the tower: an exported bundle, or af3-any-model's lm/esmc.bin.zst with its int8 blocks resident as published
   if (blobIn(esmcBundle).empty()) M.loadBundle(esmcBundle, "c", asHalf, residentTower, isSwiglu);
   else M.loadBlobResident(esmcBundle, "c", "esmc/blocks/");
-  if (getenv("EF2_STARTUP") && M.residentBytes()) printf("tower: %.2f GB resident as codes\n", M.residentBytes() / 1e9);
-  if (getenv("EF2_STARTUP")) { mt::sync(); printf("weights up %.0f ms\n", ms(tStart)); }
   if (!serveDir.empty()) {
     KEEP_TOWER = true;
     serveJobs("ef2", serveDir, [&](const std::string& input, const std::vector<std::string>& flags) {
@@ -294,6 +290,7 @@ int foldMain(int argc, char** argv) {
         if (!f.compare(0, 6, "--out=")) j.out = f.substr(6);
         else if (!f.compare(0, 7, "--seed=")) j.seed = strtoull(f.c_str() + 7, nullptr, 10);
         else if (!f.compare(0, 8, "--steps=")) { j.sampler.steps = atoi(f.c_str() + 8); j.stepsGiven = true; }
+        else if (!f.compare(0, 9, "--passes=")) { if (!passesFlag(f.c_str(), j.passes)) return 1; }
         else if (samplerFlag(f.c_str(), j.sampler, &badFlag)) {}
         else if (!f.compare(0, 9, "--frames=")) j.frames = f.substr(9);
       }
@@ -323,6 +320,7 @@ int foldMain(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) if (!strcmp(argv[i], "--exact")) { refuseExact(); return 1; }   // (before a fetch or featurisation)
   if (argc < 2 || !strncmp(argv[1], "--", 2) || !strcmp(argv[1], "-h")) return lf::standalone::main("ef2", argc, argv, foldMain);
   return foldMain(argc, argv);
 }

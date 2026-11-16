@@ -5,7 +5,7 @@
 //   cf-bioemu2 --job=<job.json> | --sequence=<SEQ> [--out=fold.pdb] [...]   the weights fetched, the input
 //       featurised in this process, the fold (cuda/featurise/standalone.h - every port's command line)
 //   cf-bioemu2 <input dir> (--weights=<af3am-bioemu2> | --bundle=<model-bioemu2-int5>) [--oracle=<dir>]
-//       [--out=fold.pdb] [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32] [--profile]
+//       [--out=fold.pdb] [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32|--exact] [--profile] [--mem]
 // <input dir> is cuda/featurise's bioemu2-featurise output; its mode (structure, equilibrium, propagation) is the input's.
 // --weights is af3-any-model's int8 blob - what fetch.h fetches, cuda/bioemu2 and the worker fold with - read as the
 // bundle (weights.mm); --bundle the page's int5 bundle, which --oracle's WebGPU dumps are made from.
@@ -29,6 +29,13 @@ double ms(double t0) { return (now() - t0) * 1e3; }
 struct Opts { std::string dir, oracle, out = "fold.pdb", frames, sampler = "edm", potentials; uint64_t seed = 0;
               int samples = 5, steps = 200, passes = 4;
               double stepScale = -1; bool profile = false; };
+
+// --mem: the device memory held at a phase (and printStats' peak at the end)
+void memReport(const char* at) {
+  if (!memoryReport()) return;
+  mt::sync();
+  printf("  memory %-22s %6.2f GB held (scratch %.2f, weights %.2f)\n", at, allocated() / 1e9, scratchHeld() / 1e9, M.weightBytes() / 1e9);
+}
 
 double relRms(const float* a, const float* b, size_t n) {
   double num = 0, den = 0;
@@ -146,6 +153,7 @@ int foldInput(const Opts& o) {
   for (int k = 0; k < o.passes; ++k) trunkPass(sInputs, Si, sInit, zInit, s, z, k + 1 < o.passes);
   recordEmitted(nullptr, nullptr, nullptr, nullptr);
   mt::sync();
+  memReport("trunk");
   printf("trunk %.1f ms (%d passes)\n", ms(t0), o.passes); t0 = now();
   if (o.profile) profileReport("trunk", 2000);
   release(sInit); release(zInit);
@@ -209,6 +217,7 @@ int foldInput(const Opts& o) {
       }
       out = sample(d, ss, o.seed, o.samples, {}, true, onStep);
     }
+    memReport("sampler");
     printf("sampler %.1f ms (%d sample(s), %d steps)\n", ms(t0), (int)out.size(), ss.steps);
     if (o.profile) profileReport("sampler", 2000);
     const std::string stem = o.out.size() > 4 && o.out.substr(o.out.size() - 4) == ".pdb" ? o.out.substr(0, o.out.size() - 4) : o.out;
@@ -264,27 +273,30 @@ int main(int argc, char** argv) {
 int foldMain(int argc, char** argv) {
   if (argc < 2 || !strncmp(argv[1], "--", 2)) {
     fprintf(stderr, "usage: cf-bioemu2 <input dir> --bundle=<model-bioemu2-int5> [--oracle=<dir>] [--out=fold.pdb]"
-                    " [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32] [--profile]\n");
+                    " [--samples=5] [--steps=200] [--seed=N] [--step-scale=S] [--passes=4] [--f32|--exact] [--profile] [--mem]\n");
     return 1;
   }
   Opts o; o.dir = argv[1];
   std::string bundle, blob, compareWith, serveDir;
-  bool waitInput = false;
+  bool waitInput = false, fast = false, exact = false;
   for (int i = 2; i < argc; ++i) {
     const char* a = argv[i];
     if (!strncmp(a, "--bundle=", 9)) bundle = a + 9;
     else if (!strncmp(a, "--weights=", 10)) blob = a + 10;
     else if (!strncmp(a, "--compare-weights=", 18)) compareWith = a + 18;
-    else if (!strcmp(a, "--fast")) {}                        // (the standalone path's; the fast arm is the default here)
+    else if (!strcmp(a, "--fast")) fast = true;             // (the standalone path's; the fast arm is the default here)
+    else if (!strcmp(a, "--no-fp8")) {}                      // (no FP8 on an Apple GPU: the fast path is already without it)
     else if (!strncmp(a, "--wait-input", 12)) waitInput = true;   // (the featuriser still writing the input: standalone.h)
     else if (!strncmp(a, "--serve=", 8)) serveDir = a + 8;
     else if (!strncmp(a, "--oracle=", 9)) o.oracle = a + 9;
     else if (flagInto(a, o)) {}
-    else if (!strcmp(a, "--f32")) HALF = false;            // (the float32 reference arm: what --oracle's float32 dump holds)
+    // (the float32 reference arm: what --oracle's float32 dump holds; --exact is the shared front end's name for it)
+    else if (!strcmp(a, "--f32") || !strcmp(a, "--exact")) { HALF = false; exact |= !strcmp(a, "--exact"); }
     else if (!strcmp(a, "--profile")) o.profile = true;     // (every labelled dispatch timed: proportions, not speed)
     else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
+  if (fast && exact) { fprintf(stderr, "--fast and --exact are the two precisions: give one\n"); return 1; }
   if (bundle.empty() == blob.empty()) {
     fprintf(stderr, "one of --weights=<af3-any-model's bioemu2 blob directory> or --bundle=<the int5 bundle's directory>\n");
     return 1;
@@ -308,6 +320,7 @@ int foldMain(int argc, char** argv) {
   if (compareWith.empty()) prepareWeights();
   mt::sync();
   printf("weights up in %.2f s (%.2f GB)\n", now() - tStart, M.weightBytes() / 1e9);
+  memReport("weights up");
   if (!serveDir.empty()) {
     // the resident server (metal/core/host.cpp's serveJobs, python/localfold/worker.py's): the weights stay on the GPU,
     // each job its input directory and its flags
@@ -363,6 +376,7 @@ int foldMain(int argc, char** argv) {
   M.loadInput(o.dir);
   if (!o.oracle.empty()) M.loadInput(o.oracle);
   const int rc = foldInput(o);
+  if (memoryReport()) printStats();
   fflush(stdout);
   return rc;
 }

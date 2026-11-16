@@ -52,7 +52,7 @@ void emitTrunkLn(const void* x, const std::string& norm, half* buf);
 void prepareTrunkWeights();
 void prepareAtomWeights();
 void prepareDiffusionWeights();
-bool halfPairBlocks(int C);     // the blocks over a half pair here (LOCALFOLD_HALF_PAIR=0 the control)
+bool halfPairBlocks(int C);     // the blocks over a half pair here
 // (z is given back and made again while the blocks run on a half copy: a new pointer)
 // the full ESMFold2's MSA encoder over z_init, in place (trunk.mm)
 void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed);
@@ -65,7 +65,6 @@ std::vector<float> contactMap(const float* z, int T, int C);
 struct AtomCtx { int A, C, heads, hidden; const float* mask; const float* cosT; const float* sinT;
                  const int* valid; int nValid; const int* tokenStart; const int* tokenAtoms; half* ctxh; };
 struct Atoms { AtomCtx ctx; float* c0; };
-extern bool ATOM_BF16;
 extern int INPUTS_HALF_WINDOW;
 Atoms prepareAtoms(int A, const std::string& prefix, float* copyOut = nullptr, half* siluH = nullptr, float* siluF = nullptr);
 void freeAtoms(Atoms& at);

@@ -649,7 +649,7 @@ kernel void ef2_qkv_prepare(constant QkvPrepArgs& a [[buffer(0)]], uint3 tg [[th
     uint atom = (tg.y * ng.x + tg.x) * 8 + sg;
     if (atom >= a.A) return;
     device float4* row4 = (device float4*)(a.qkv + (ulong)atom * a.ld);
-    if (a.bf16) {
+    {
       float4 vv = row4[64 + lane];
       row4[64 + lane] = float4(lf_bf16(vv.x), lf_bf16(vv.y), lf_bf16(vv.z), lf_bf16(vv.w));
     }
@@ -667,7 +667,7 @@ kernel void ef2_qkv_prepare(constant QkvPrepArgs& a [[buffer(0)]], uint3 tg [[th
     float4 qPair = simd_shuffle_xor(qv, (ushort)4), kPair = simd_shuffle_xor(kv, (ushort)4);
     float4 qOut = (lane & 4) ? (qv * c + qPair * sn) : (qv * c - qPair * sn);
     float4 kOut = (lane & 4) ? (kv * c + kPair * sn) : (kv * c - kPair * sn);
-    if (a.bf16) {
+    {
       qOut = float4(lf_bf16(qOut.x), lf_bf16(qOut.y), lf_bf16(qOut.z), lf_bf16(qOut.w));
       kOut = float4(lf_bf16(kOut.x), lf_bf16(kOut.y), lf_bf16(kOut.z), lf_bf16(kOut.w));
     }
@@ -679,7 +679,7 @@ kernel void ef2_qkv_prepare(constant QkvPrepArgs& a [[buffer(0)]], uint3 tg [[th
   if (ah >= a.A * a.heads) return;
   uint atom = lf_udiv(ah, a.heads), head = ah - atom * a.heads;
   device float* row = a.qkv + (ulong)atom * a.ld + head * 32;
-  if (a.bf16) row[2 * a.C + lane] = lf_bf16(row[2 * a.C + lane]);
+  row[2 * a.C + lane] = lf_bf16(row[2 * a.C + lane]);
   float qv = row[lane], kv = row[a.C + lane];
   float invQ = rsqrt(simd_sum(qv * qv) / 32.f + RMS_EPS);
   float invK = rsqrt(simd_sum(kv * kv) / 32.f + RMS_EPS);
@@ -689,10 +689,10 @@ kernel void ef2_qkv_prepare(constant QkvPrepArgs& a [[buffer(0)]], uint3 tg [[th
     float c = a.cosT[atom * 16 + lane], sn = a.sinT[atom * 16 + lane];
     float qLo = qv * c - qHi * sn, qH = qHi * c + qv * sn;
     float kLo = kv * c - kHi * sn, kH = kHi * c + kv * sn;
-    row[lane] = a.bf16 ? lf_bf16(qLo) : qLo;
-    row[16 + lane] = a.bf16 ? lf_bf16(qH) : qH;
-    row[a.C + lane] = a.bf16 ? lf_bf16(kLo) : kLo;
-    row[a.C + 16 + lane] = a.bf16 ? lf_bf16(kH) : kH;
+    row[lane] = lf_bf16(qLo);
+    row[16 + lane] = lf_bf16(qH);
+    row[a.C + lane] = lf_bf16(kLo);
+    row[a.C + 16 + lane] = lf_bf16(kH);
   }
 }
 // the windowed attention (no [heads, A, A] matrix): a valid query's keys are the valid atoms within halfWindow in rank,

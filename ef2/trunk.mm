@@ -31,7 +31,6 @@ static const half* triGate(const std::string& Tn, int C) {
 }
 // the pair's next LayerNorm where the previous update's GEMM already wrote it (Gemm::lnOut, gemmGatedAdd's): the pair,
 // the norm's name (its Scale / Offset prefix) and the buffer, taken by the next update of the same; a miss drops it.
-// LOCALFOLD_LN_EMIT=0: none emitted
 static struct { const void* x = nullptr; std::string norm; half* buf = nullptr; } emitted;
 void emitTrunkLn(const void* x, const std::string& norm, half* buf) { emitted = {x, norm, buf}; }
 static half* takeEmitted(const void* x, const std::string& norm) {
@@ -130,10 +129,7 @@ void prepareTrunkWeights() {
     }
   }
 }
-bool halfPairBlocks(int C) {
-  static const bool halfWanted = !getenv("LOCALFOLD_HALF_PAIR") || atoi(getenv("LOCALFOLD_HALF_PAIR")) != 0;
-  return halfWanted && C % 8 == 0;
-}
+bool halfPairBlocks(int C) { return C % 8 == 0; }
 
 void foldingTrunk(int T, int C, const float* zi, float*& z, int loops, const float* lmZ, uint64_t seed) {
   size_t P = (size_t)T * T;
@@ -146,14 +142,11 @@ void foldingTrunk(int T, int C, const float* zi, float*& z, int loops, const flo
     // dropped-out copy of the language model's pair through its own pair-only blocks, injects z_init plus that,
     // LayerNorm'd and projected, into a per-channel decay of z, and runs the trunk; after the last pass the readout and
     // the coda (biohub's modeling_esmfold2.py _run_one_loop and forward). The float pair throughout.
-    // EF2_DETERMINISTIC=1: no dropout and a zero initial state (af3-any-model's reading, for a tensor comparison)
     if (!lmZ) die("the parcae recycle needs the language model's pair");
-    static const bool deterministic = getenv("EF2_DETERMINISTIC") != nullptr;
-    const float p = deterministic ? 0.f : (float)M.meta("meta/lmDropout");
+    const float p = (float)M.meta("meta/lmDropout");
     const int blocksN = (int)M.meta("meta/blocks"), lmBlocks = (int)M.meta("meta/lmEncoderBlocks"),
               codaBlocks = (int)M.meta("meta/codaBlocks");
-    if (deterministic) fill(z, 0, P * C * 4);
-    else run1d("ef2_trunc_normal", P * C, TruncNormalArgs{z, P * C, seed ^ 0x5eedull, sqrtf(2.f / (5.f * C)), 0});
+    run1d("ef2_trunc_normal", P * C, TruncNormalArgs{z, P * C, seed ^ 0x5eedull, sqrtf(2.f / (5.f * C)), 0});
     float* inject = scratch<float>("trunk.inject", P * C);
     float* y = scratch<float>("trunk.y", chunk * C);
     for (int loop = 0; loop < loops; ++loop) {
@@ -182,7 +175,7 @@ void foldingTrunk(int T, int C, const float* zi, float*& z, int loops, const flo
   int blocks = (int)M.meta("meta/blocks");
   // The blocks over a half pair: their updates end in bandwidth-bound GEMMs that read and write it, and half moves half
   // the bytes. Where the matrix units run (their kernels take a half residual); every residual is summed in float and
-  // rounded once, every norm reads the half values. LOCALFOLD_HALF_PAIR=0 the control. And no float pair while they do:
+  // rounded once, every norm reads the half values. (A float-pair control arm was measured beside it, since removed.) And no float pair while they do:
   // the recycle (z = LN(z) @ projection + z_init) reads the half one, which is what the float one held (it was the half
   // one widened), and writes it back a chunk at a time - bit-identical, and z given back for the whole trunk (1.1 GB at
   // 1044 residues, without a reallocation a loop)
@@ -310,17 +303,16 @@ static void msaPairWeightedAveraging(float* m, const float* pair, int S, int T, 
 }
 // z_init (in, out): the encoder's pair. The alignment's rows past msaMaxDepth (1024) subsampled keeping the query and the
 // a3m's order, and 10% of the columns masked below the query - both drawn from the seed, as biohub's processor does at
-// inference; EF2_DETERMINISTIC=1 takes the first rows and masks nothing
+// inference
 void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed) {
-  static const bool deterministic = getenv("EF2_DETERMINISTIC") != nullptr;
   const int depth = (int)M.meta("meta/msa_depth"), Cm = (int)M.meta("meta/msaChannels");
   const int maxDepth = (int)M.meta("meta/msaMaxDepth");
-  const float rate = deterministic ? 0.f : (float)M.meta("meta/msaColumnMaskRate");
+  const float rate = (float)M.meta("meta/msaColumnMaskRate");
   std::mt19937_64 rng(seed ^ 0x4d5341ull);
   std::vector<int> keep(depth);
   for (int s = 0; s < depth; ++s) keep[s] = s;
   if (depth > maxDepth) {
-    if (!deterministic) std::shuffle(keep.begin() + 1, keep.end(), rng);
+    std::shuffle(keep.begin() + 1, keep.end(), rng);
     keep.resize(maxDepth);
     std::sort(keep.begin(), keep.end());
   }
@@ -333,12 +325,6 @@ void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t s
     std::uniform_real_distribution<float> u(0.f, 1.f);
     for (int t = 0; t < T; ++t)
       if (u(rng) < rate) for (int s = 1; s < S; ++s) mask[(size_t)s * T + t] = 0.f;
-  }
-  if (getenv("EF2_SAVE_MSA")) {                 // (a comparison aid: the rows, deletions and mask the encoder reads)
-    FILE* f = fopen(getenv("EF2_SAVE_MSA"), "wb");
-    int dims[2] = {S, T}; fwrite(dims, 4, 2, f);
-    fwrite(rows.data(), 4, rows.size(), f); fwrite(del.data(), 4, del.size(), f); fwrite(mask.data(), 4, mask.size(), f);
-    fclose(f);
   }
   size_t R = (size_t)S * T, P = (size_t)T * T;
   int* rowsD = scratch<int>("msa.rows", R); float* delD = scratch<float>("msa.del", R); float* maskD = scratch<float>("msa.mask", R);

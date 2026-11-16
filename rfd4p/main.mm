@@ -2,7 +2,7 @@
 //
 //   bash metal/build.sh rfd4p
 //   ./cf-rfd4p --job=<spec.json> [--bundle=model-rfd4p-int8] [--out=design.pdb|.cif]   (no bundle: fetched)
-//       [--designs=N] [--seed=N] [--f32]
+//       [--designs=N] [--seed=N] [--exact]
 //
 // The spec is read and featurised by `cuda/rfd4p/featurise/featurise.cpp` LINKED IN (the same object cuda/rfd4p
 // links, and byte for byte what `rfd4p-featurise` writes - measured: the whole input directory identical and all
@@ -30,7 +30,7 @@
 // designs are **0.010 A CA RMSD** over 68 residues with CA-CA median 3.832 (min 3.727, max 3.906). A round
 // that bought 12.9% by moving the structure would have bought nothing.
 // 🔴 AND THE BASELINE CANNOT REPORT ITS OWN GPU TIME, which is why this pair is measured on the WALL:
-// `LF_GPUBUSY` was added after `4b92ef8c`, so the base arm prints no busy line at all and a comparison of
+// the GPU-busy report (`LF_GPUBUSY`, since removed) was added after `4b92ef8c`, so the base arm prints no busy line at all and a comparison of
 // busy-per-step would have silently been a comparison of one arm with nothing. The wall also carries the
 // featurisation, the weight load and the trajectory comparison - a second or so, identical in both arms - so
 // it UNDERSTATES the generation's own gain rather than flattering it.
@@ -75,7 +75,7 @@
 // 0.009 A RMS on the design (worst 0.071, every atom matched), and `--f32` keeps the scalar kernel.
 // 🔴 AND WHAT IS LEFT IS AT THE ROOFLINE, WHICH IS THE ANSWER TO "WHAT NEXT" AND NOT AN EXCUSE. Measured on
 // this M5: the matrix units reach **12.22 TFLOP/s** on the projection's own shape (`metal/bench 1024 27225 384
-// 0,1000000` - and 3.03 without them, so a kernel off the matrix units is the thing to look for), and a copy
+// 0,1000000`, the bench's numeric arms of the time - and 3.03 without them, so a kernel off the matrix units is the thing to look for), and a copy
 // reaches **131 GB/s** (`metal/bench bw 256`). Against those two numbers, the four kernels that are 54% of a
 // step at 165 tokens:
 //
@@ -90,12 +90,12 @@
 // ceiling: it is a gate and a transpose of four pair-sized planes and there is nothing in it to speed up.
 // 🔴 AND THAT TABLE'S DENOMINATOR IS OPTIMISTIC: 12.22 TFLOP/s DOES NOT REPRODUCE, which makes every row
 // above read lower than it should. Re-measured on the projection's own shapes (`metal/bench 1024 <rows> 384
-// 0,1000000`): **10.53 TFLOP/s at 27225 rows** (the shape the 12.22 was taken on), 10.67 at 32400 and 11.90
+// 0,1000000`, the numeric arms of the time): **10.53 TFLOP/s at 27225 rows** (the shape the 12.22 was taken on), 10.67 at 32400 and 11.90
 // at 10000. So the ceiling is shape- and thermal-dependent and the honest reading of the table is that these
 // kernels are AT it rather than 94-97% of it. Nothing in the table changes direction; the margin shrinks.
 //
 // 🔴 AND THE BIGGEST ITEM IS CONFIRMED AT THE CEILING BY A SECOND, INDEPENDENT INSTRUMENT. core's
-// `LOCALFOLD_DUP` prices the 14 triangle-gate calls of a pass at **31.2 ms** at 180 tokens (ABBA, GPU-busy a
+// duplication knob of the time (`LOCALFOLD_DUP`, since removed) priced the 14 triangle-gate calls of a pass at **31.2 ms** at 180 tokens (ABBA, GPU-busy a
 // pass, control sd 0.27%), against 14 x 25.48 GFLOP = 356.7 GFLOP - i.e. **11.43 TFLOP/s in situ, where the
 // standalone bench of the identical multiply reaches 10.67**. The kernel in the trunk is FASTER than the
 // isolated measurement of its own product, because the trunk keeps enough other work in flight to hide what
@@ -168,7 +168,7 @@
 // that gap were both wrong: `Model::hostI` does `sync()` so three loop-invariant reads were draining the queue
 // sixty times a generation (hoisted out - correct, and the wall did not move), and the profile does NOT miss
 // unlabelled work (`dispatch` defaults the label to the kernel's own name, so all 419 are timed).
-// What settles it is a measurement core could not make: `LF_GPUBUSY` sums every COMMITTED command buffer's own
+// What settled it was a measurement core could not make: `LF_GPUBUSY` (since removed) summed every COMMITTED buffer's own
 // `GPUEndTime - GPUStartTime` with batching left ON, which the per-dispatch profile cannot do because it gives
 // each dispatch a buffer of its own. It reports **228.1 ms a step over 11 buffers** against a 230.6 ms wall.
 // So the GPU is busy ~100% of the step and the port is GPU-BOUND - and the 105 ms between 228.1 and 123.2 is
@@ -196,7 +196,7 @@
 // work between dependent dispatches - and it is why the gate's fusion paid 5.2% while removing 28 dispatches
 // paid nothing: the fusion removed two whole PASSES over four pair-sized planes.
 // 🔴 AND THAT SCALING IS MEASURED NOW RATHER THAN INFERRED, WHICH TOOK A SWEEP AND TWO MORE CONTROLS.
-// `--job=<spec> --length=N` under `LF_GPUBUSY=1 LOCALFOLD_PROFILE=1` gives both halves of one run, so the
+// `--job=<spec> --length=N` under `LF_GPUBUSY=1 LOCALFOLD_PROFILE=1` (the environment knobs of the time: the first since removed, the second now `--profile`) gave both halves of one run, so the
 // ratio is immune to this laptop's drift - which matters more than any absolute number here, because the same
 // 165-token job reads 225.7 ms a step cool and 571.7 hot. Four lengths, then the same four in REVERSE order:
 //
@@ -211,7 +211,7 @@
 // uniformly ~30% higher because the machine was hotter by then, and its own four are equally flat). A cost per
 // dispatch cannot produce that; the pair track's AREA can, and nothing else here has that shape.
 // Two further arms, because a constant-looking ratio invites two obvious wrong readings:
-//   * it is NOT the profiler's own unbatching. `LOCALFOLD_PROFILE=1` gives every dispatch its own command
+//   * it is NOT the profiler's own unbatching. The profile (`LOCALFOLD_PROFILE=1` then, `--profile` now) gives every dispatch its own command
 //     buffer, which is a real cost and would inflate the busy figure it is being compared against. Measured
 //     interleaved at 165 tokens, profiling OFF is **468.7 and 571.7 ms a step against ON's 430.9 and 543.0** -
 //     not faster, so the batching the profile gives up is not what the gap is made of.
@@ -407,7 +407,7 @@
 // this Mac's own Chrome (adapter apple / metal-3) and wrote 31 entries in under two minutes; the input it is
 // compared against comes from `cuda/featurise/bioemu2-featurise`, which is built here - the port's own
 // `--job=` featurises into a temp directory it then REMOVES, which is what made the input look unobtainable.
-// `LOCALFOLD_RFD4P_TRI_FUSED=0` is the two-step control, kept because it is what the `--f32` arm and a
+// The two-step form (`LOCALFOLD_RFD4P_TRI_FUSED=0`'s control arm, the knob since removed) is kept because it is what the `--f32` arm and a
 // checkpoint with `tri_mult_bias` run: the epilogue's operands are half, and its bias wants a [4T] f32 in the
 // blocks-of-8 order that no released checkpoint has.
 //
@@ -577,6 +577,12 @@ double checkFn(const char* label, const std::string& key, const float* ours, siz
   return check(label, key, ours, n, bound);
 }
 
+// --mem: the device memory held at a phase (and printStats' peak at the end)
+void memReport(const char* at) {
+  mt::sync();
+  printf("  memory %-22s %6.2f GB held (scratch %.2f, weights %.2f)\n", at, allocated() / 1e9, scratchHeld() / 1e9, M.weightBytes() / 1e9);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -585,6 +591,7 @@ int main(int argc, char** argv) {
   int recycles = 0, repeat = 0;
   std::string refold;
   int designs = 1;
+  bool fast = false, exact = false;
   for (int i = 1; i < argc; ++i) {
     const char* a = argv[i];
     if (!strncmp(a, "--bundle=", 9)) bundle = a + 9;
@@ -611,20 +618,24 @@ int main(int argc, char** argv) {
     else if (!strncmp(a, "--recycles=", 11)) recycles = atoi(a + 11);
     else if (!strncmp(a, "--repeat=", 9)) repeat = atoi(a + 9);
     else if (!strcmp(a, "--no-insertion")) NO_INSERTION = true;
-    // 🔴 ...AND THE FEATURISER'S OWN, FORWARDED RATHER THAN REFUSED. `--config=`, `--length=` and `--step=`
-    // are read by the featuriser and by nothing in this port, which is why cuda/rfd4p keeps a
-    // FEATURISER_ONLY list: a flag this parser rejects is a job that cannot be expressed here at all, and a
-    // flag it silently swallows is worse.
-    else if (!strncmp(a, "--config=", 9) || !strncmp(a, "--length=", 9) || !strncmp(a, "--step=", 7) ||
-             !strncmp(a, "--example=", 10))      // (which example of a spec holding several: upstream's YAML shape)
-      featuriserArgs.push_back(a);
-    else if (!strcmp(a, "--f16") || !strcmp(a, "--fast")) HALF = true;   // (--fast: cuda/rfd4p's flag, this port's default)
-    else if (!strcmp(a, "--f32")) HALF = false;
+    // 🔴 ...AND THE FEATURISER'S OWN, FORWARDED RATHER THAN REFUSED. `--config=` and `--example=` are read by
+    // the featuriser and by nothing in this port, which is why cuda/rfd4p keeps a FEATURISER_ONLY list: a flag
+    // this parser rejects is a job that cannot be expressed here at all, and a flag it silently swallows is
+    // worse. (`--length=`, `--step=` and `--spec=` are rfd4p-featurise's own - a bare segment, a single-forward
+    // export's step - and not this binary's: the job names the design, so they are refused as any unknown flag.)
+    else if (!strncmp(a, "--config=", 9) || !strncmp(a, "--example=", 10))      // (--example: which example of a
+      featuriserArgs.push_back(a);                                                // spec holding several)
+    // the precision: half storage and float accumulation by default (--fast, and --f16, its older name), float32
+    // throughout under --exact (and --f32, its older name)
+    else if (!strcmp(a, "--f16") || !strcmp(a, "--fast")) { HALF = true; fast = true; }
+    else if (!strcmp(a, "--f32") || !strcmp(a, "--exact")) { HALF = false; exact = true; }
+    else if (!strcmp(a, "--no-fp8")) {}          // (no FP8 on an Apple GPU: the fast path is already without it)
     else if (!strcmp(a, "--profile")) setProfiling(true);   // (one sampler step, every labelled dispatch timed)
     else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (a[0] != '-') input = a;
     else die("unknown flag %s", a);
   }
+  if (fast && exact) { fprintf(stderr, "--fast and --exact are the two precisions: give one\n"); return 2; }
   // 🔴 `--job=<spec>` IS ONE PROCESS AND NO JAVASCRIPT. The featuriser is linked in, so a condition spec becomes
   // this port's input here - by the same code and the same bytes `rfd4p-featurise` writes, which
   // `npm run test:featurise`-style gates hold to the JavaScript's to the last place. The directory is still
@@ -705,21 +716,10 @@ int main(int argc, char** argv) {
     fprintf(stderr, "usage: cf-rfd4p --job=<spec.json|.yaml> [--bundle=<model-rfd4p-int8>] [--weights-dir=<dir>] [--out=design.pdb|.cif]\n"
                     "         [--designs=N] [--seed=N] [--metrics=<file.json>]\n"
                     "         [--dump-sample=<dir>] [--refold[=af3|af2]] [--recycles=N] [--repeat=N]\n"
-                    "         [--no-insertion] [--f32]\n"
+                    "         [--no-insertion] [--fast|--exact] [--mem] [--profile]\n"
                     "       cf-rfd4p <input dir> --bundle=<model-rfd4p-int8> [--oracle=<dir>] "
-                    "[--encoder=<dir>] [--gen=<dir>-gen] [--out=design.pdb] [--designs=N] [--f32]\n");
+                    "[--encoder=<dir>] [--gen=<dir>-gen] [--out=design.pdb] [--designs=N] [--exact]\n");
     return 2;
-  }
-
-  // LOCALFOLD_RFD4P_CHURN=<MB>: host memory dirtied and freed before anything else, which is what the linked-in
-  // featuriser does to this process before the fold starts. A fold that is bit-identical with and without it does
-  // not depend on a fresh allocation's contents; one that is not, does - and that is a bug in the fold.
-  if (const char* mb = getenv("LOCALFOLD_RFD4P_CHURN")) {
-    const size_t bytes = (size_t)atof(mb) * (1u << 20);
-    std::vector<unsigned char> churn(bytes, 0xa5);
-    volatile unsigned char sink = 0;
-    for (size_t k = 0; k < bytes; k += 4096) sink = (unsigned char)(sink + churn[k]);
-    (void)sink;
   }
 
   setSource("rfd4p", PORT_SOURCE);
@@ -758,6 +758,7 @@ int main(int argc, char** argv) {
   const size_t nn = (size_t)n * n;
   printf("rfd4p: %d tokens, %d recycle%s, bundle %s (%.2f GB of weights in %.2f s)\n", n, D_.nRecycle,
          D_.nRecycle == 1 ? "" : "s", bundle.c_str(), M.weightBytes() / 1e9, now() - t0);
+  if (memoryReport()) memReport("weights and input");
 
   // 🔴 THE FEATURES ARE THE ORACLE'S OWN, which is what makes a residual this port's. The featuriser is
   // `shared/rfd4p/features.js` through the input directory; nothing about a molecule is decided here yet.
@@ -1109,7 +1110,7 @@ int main(int argc, char** argv) {
 
   // the other three ports print this and rfd4p did not, so it was the one port that could not report its
   // own peak - which is what a per-design leak shows up in
-  if (memoryReport()) printStats();
+  if (memoryReport()) { memReport("sampled"); printStats(); }
 
   if (!oracle.empty() || !genDir.empty()) {
     if (FAILED) printf("FAILED (%.2f s)\n", now() - t0);
