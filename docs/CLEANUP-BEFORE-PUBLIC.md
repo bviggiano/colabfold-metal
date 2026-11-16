@@ -48,12 +48,12 @@ python3 af3/gate.py; python3 af2/gate.py; python3 ef2/gate.py; python3 bioemu2/g
    `AF3_PROFILE_TOP`, `CHAI_SECOND_ORDER`, `BE2_{BATCH_COND,COND_STEPS,COUPLING_SPLIT,CS_STAGED,SPLIT_MARGIN,
    SWIGLU_MAX,SWIGLU_SCALE}`, `EF2_{COND_BATCH,DETERMINISTIC,PASSES,STARTUP}`, `EF2_SAVE_{INJECT,LMZ,MSA,PAIR,ZINIT}`,
    `BENCH_{ATTN_TILE,BETA}`. The sixteen `docs/METAL.md` documents are the ones to keep or turn into flags.
-   colabfold-cuda settled the same question (2026-11-16) and its names are the ones to reuse, so one flag means one
-   thing in both repositories: undocumented arms deleted (the shipped arm kept, its measurement in the comment);
-   documented speed arms deleted with their numbers kept in the README as history; rehearsal hooks and diagnostics as
-   hidden flags listed by `--help-testing` (`--big`, `--mem`, `--deterministic`, `--save-seams=<dir>`,
-   `--profile-gaps=N`, `--unread`, `--slow-upload-ms=N`); one parse in `af3/src/common.cuh` (`processSettings`), the
-   first statement of every main.
+   colabfold-cuda settled the same question (2026-11-16) and went further: every knob AND every testing or
+   experiment flag is gone (af3 --no-tc-*, --no-tri-bf16, ef2 --no-fused*, the rehearsal hooks --big, --smem-limit,
+   --emulate-cc, --gpu-map, the diagnostics --save-seams, --unread ...). What stays is a user's setting (--exact,
+   --no-fp8, --memory=, ef2 --passes=), --mem, --profile/--stages, and the oracle checks the gates drive (--oracle=,
+   rfd4p's --gen-oracle/--enc-oracle). Each removed arm's code is deleted, its measurement kept in the README as
+   history. Doing the same here keeps the two repositories' flags one set.
 4. **Docs that describe the monorepo**: `docs/METAL.md` has ~24 `metal/...` command paths (`bash metal/build.sh`,
    `python3 metal/af3/gate.py` - here `bash build.sh`, `python3 af3/gate.py`), names `LOCALFOLD_WEIGHTS_DIR`, which
    nothing reads, and cites LocalFold docs (`docs/AF3.md`, `docs/BIOEMU2.md`, `docs/M2-TO-M5.md`,
