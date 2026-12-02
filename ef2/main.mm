@@ -42,8 +42,9 @@ static double ef2Peak(double held, double tower, double pair, bool parcae) {
 bool KEEP_TOWER = false;      // (--serve: the next job reads it again)
 int foldInput(const Opts& o) {
   SamplerSettings sampler = o.sampler;
-  if (M.has("meta/samplerSteps")) {          // (a bundle that states its sampler; the command's --steps still wins)
-    if (!o.stepsGiven) sampler.steps = (int)M.meta("meta/samplerSteps");
+  // a bundle that states its sampler is sampled with its levels and churn, but not its meta/samplerSteps (the
+  // checkpoint's inference_num_steps, model.forward's default): biohub's fold() runs 200, and so does this port
+  if (M.has("meta/samplerSteps")) {
     sampler.gamma0 = M.meta("meta/samplerGamma0"); sampler.gammaMin = M.meta("meta/samplerGammaMin");
     sampler.noiseScale = M.meta("meta/samplerNoiseScale"); sampler.stepScale = M.meta("meta/samplerStepScale");
     sampler.p = M.meta("meta/samplerRho"); sampler.sMin = M.meta("meta/samplerSigmaMin");
