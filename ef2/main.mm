@@ -199,6 +199,9 @@ bool DETACH = false;
 void refuseExact() {
   fprintf(stderr, "Error: --exact: ef2 on Metal has one precision path (half storage, float32 accumulation)\n");
 }
+// --defaults: biohub's own ESMFold2Processor.fold (esm 3.5.0) - num_loops 20, so 21 trunk passes where --passes is
+// unset; its 200 steps are already the default (ef2.h). cuda/ef2's RUN_DEFAULT_PASSES
+constexpr int RUN_DEFAULT_PASSES = 21;
 // --passes=N: the trunk's passes (N >= 1: anything else would have been the checkpoint's in silence)
 bool passesFlag(const char* a, int& passes) {
   passes = atoi(a + 9);
@@ -209,7 +212,7 @@ bool passesFlag(const char* a, int& passes) {
 int foldMain(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: cf-ef2 <input dir> --fold-bundle=<dir> --esmc-bundle=<dir> [--out=fold.pdb]\n"); return 1; }
   std::string foldBundle, esmcBundle, serveDir;
-  bool waitInput = false;
+  bool waitInput = false, defaults = false;
   Opts o; o.dir = argv[1];
   for (int i = 2; i < argc; ++i) {
     const char* a = argv[i];
@@ -223,6 +226,7 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--serve=", 8)) serveDir = a + 8;
     else if (!strncmp(a, "--wait-input", 12)) waitInput = true;
     else if (!strncmp(a, "--passes=", 9)) { if (!passesFlag(a, o.passes)) return 1; }
+    else if (!strcmp(a, "--defaults")) defaults = true;
     else if (!strcmp(a, "--profile")) o.profile = true;
     else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (!strcmp(a, "--detach-output")) DETACH = true;
@@ -234,6 +238,7 @@ int foldMain(int argc, char** argv) {
     else { fprintf(stderr, "unknown flag %s\n", a); return 1; }
   }
   if (foldBundle.empty() || esmcBundle.empty()) { fprintf(stderr, "--fold-bundle=<dir> and --esmc-bundle=<dir>\n"); return 1; }
+  if (defaults && o.passes == 0) o.passes = RUN_DEFAULT_PASSES;
   if (o.profile) setProfiling(true);
   double tStart = now();
   setSource("ef2", PORT_SOURCE);
@@ -286,16 +291,18 @@ int foldMain(int argc, char** argv) {
     KEEP_TOWER = true;
     serveJobs("ef2", serveDir, [&](const std::string& input, const std::vector<std::string>& flags) {
       Opts j = o; j.dir = input; j.out = "fold.pdb"; j.frames.clear();
-      bool badFlag = false;
+      bool badFlag = false, jobDefaults = false, jobPasses = false;
       for (auto& f : flags) {
         if (!f.compare(0, 6, "--out=")) j.out = f.substr(6);
+        else if (f == "--defaults") jobDefaults = true;
         else if (!f.compare(0, 7, "--seed=")) j.seed = strtoull(f.c_str() + 7, nullptr, 10);
         else if (!f.compare(0, 8, "--steps=")) { j.sampler.steps = atoi(f.c_str() + 8); j.stepsGiven = true; }
-        else if (!f.compare(0, 9, "--passes=")) { if (!passesFlag(f.c_str(), j.passes)) return 1; }
+        else if (!f.compare(0, 9, "--passes=")) { jobPasses = true; if (!passesFlag(f.c_str(), j.passes)) return 1; }
         else if (samplerFlag(f.c_str(), j.sampler, &badFlag)) {}
         else if (!f.compare(0, 9, "--frames=")) j.frames = f.substr(9);
       }
       if (badFlag) return 1;               // (the job fails; the server stays up)
+      if (jobDefaults && !jobPasses) j.passes = RUN_DEFAULT_PASSES;
       M.loadInput(input);
       int code = foldInput(j);
       M.unloadInput();
