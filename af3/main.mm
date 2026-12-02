@@ -391,7 +391,8 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--msa=", 6)) o.msaCap = atoi(a + 6);
     else if (!strncmp(a, "--msa-draw=", 11)) {     // which rows a pass reads: pass (AF3's), once, prefix
       MSA_DRAW = a + 11;
-      if (MSA_DRAW != "pass" && MSA_DRAW != "once" && MSA_DRAW != "prefix") die("--msa-draw=%s: not pass, once or prefix", MSA_DRAW.c_str());
+      if (MSA_DRAW != "slot" && MSA_DRAW != "pass" && MSA_DRAW != "once" && MSA_DRAW != "prefix")
+        die("--msa-draw=%s: not slot (the default), pass (AlphaFold 3's own), once or prefix", MSA_DRAW.c_str());
     }
     else if (!strncmp(a, "--seed=", 7)) { o.seed = strtoull(a + 7, nullptr, 10); o.seedGiven = true; }
     else if (!strncmp(a, "--seeds=", 8)) o.seedsArg = a + 8;

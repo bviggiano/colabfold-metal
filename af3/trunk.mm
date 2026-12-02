@@ -23,11 +23,24 @@ Trunk makeTrunk(const float* targetFeat, int msaCap) {
   if (M.has("batch.numMsa")) t.S = std::min(t.S, (int)M.meta("batch.numMsa"));
   // 🔴 A FRESH DRAW OF THOSE S EVERY PASS (AF3's shuffle_msa in each pass; cuda/af3 trunk.cuh drawMsa) - not for
   // chai-1, which does not shuffle, nor a batch read from an AF3 dump (no batch.numMsa): those keep the first S rows
+  // 🔴 AND THE SLOT DRAW OVER IT, every fold's default (cuda/af3 trunk.cuh, msa_draw.h msaSlotSources): each chain's
+  // gaps in a pass's rows filled from that chain's own undrawn rows - chai-1's prefix in file order
   t.drawMode = MSA_DRAW;
-  t.drawn = t.P > t.S && M.has("batch.numMsa") && !flag("trunk.dialect.chaiMsaFeatures") && t.drawMode != "prefix";
+  const bool chaiRows = flag("trunk.dialect.chaiMsaFeatures");
+  t.slot = t.drawMode == "slot";
+  t.drawn = t.P > t.S && M.has("batch.numMsa") && (!chaiRows || t.slot) && t.drawMode != "prefix";
   // ...and protenix's own: a random COUNT of the whole pool every pass, no num_msa cap (shared/af3/msa-draw.js)
   t.native = flag("trunk.dialect.msaNativeSample") && M.has("batch.numMsa") && t.drawMode != "prefix";
   if (t.native) { t.S = t.P; t.drawn = t.P > 1; }
+  t.slot = t.slot && t.drawn && !t.native;
+  if (t.slot) {
+    lf::MsaPoolView pool;
+    if (M.has("batch.msaPacked")) pool.packed = M.hostI("batch.msaPacked");
+    else { pool.codes = M.hostI("batch.msa"); pool.deletion = M.hostF("batch.deletionMatrix"); pool.mask = M.hostF("batch.msaMask"); }
+    t.slotChains = lf::msaChainIndex(M.hostI("batch.asymId"), (size_t)t.n, t.slotChain);
+    t.slotOcc = lf::msaChainOccupancy(pool, t.P, (size_t)t.n, t.slotChain, t.slotChains);
+    t.slotShuffle = !chaiRows;
+  }
   t.Smax = t.S;
   if (M.meta("trunk.dialect.recycleMcDropout", 0) > 0) {
     const double rate = M.meta("trunk.dialect.recycleMcDropout");
@@ -56,21 +69,32 @@ Trunk makeTrunk(const float* targetFeat, int msaCap) {
   fillMsaRows(t, first);
   return t;
 }
-std::string MSA_DRAW = "pass";
+std::string MSA_DRAW = "slot";
 // the trunk's S rows from these pool rows (upload is in stream order: the last pass has read its rows before these land)
-void fillMsaRows(Trunk& t, const std::vector<int>& chosen) {
+void fillMsaRows(Trunk& t, const std::vector<int>& chosen, const std::vector<int>* slotSrc) {
   lf::MsaPoolView pool;
   if (M.has("batch.msaPacked")) pool.packed = M.hostI("batch.msaPacked");
   else { pool.codes = M.hostI("batch.msa"); pool.deletion = M.hostF("batch.deletionMatrix"); pool.mask = M.hostF("batch.msaMask"); }
   t.S = (int)chosen.size();          // (protenix's count changes pass to pass; every other draw is S rows)
   const size_t n = (size_t)t.n, rows = (size_t)t.S * n;
   std::vector<int> codes(rows); std::vector<float> del(rows), mask(rows);
-  for (int k = 0; k < t.S; ++k) lf::unpackMsaRow(pool, (size_t)chosen[k], n, codes.data() + k * n, del.data() + k * n, mask.data() + k * n);
+  std::vector<int> tc(slotSrc ? n : 0); std::vector<float> td(tc.size()), tm(tc.size());
+  for (int k = 0; k < t.S; ++k) {
+    if (slotSrc) lf::unpackSlotRow(pool, chosen[k], slotSrc->data() + (size_t)k * t.slotChains, t.slotChain, t.slotChains, n,
+                                   codes.data() + k * n, del.data() + k * n, mask.data() + k * n, tc.data(), td.data(), tm.data());
+    else lf::unpackMsaRow(pool, (size_t)chosen[k], n, codes.data() + k * n, del.data() + k * n, mask.data() + k * n);
+  }
   upload(t.msaRows, codes.data(), rows * 4); upload(t.deletion, del.data(), rows * 4); upload(t.msaMask, mask.data(), rows * 4);
   t.queryDrawn = chosen[0] == 0;
 }
 void drawMsa(Trunk& t) {
   if (!t.drawn) return;
+  if (t.slot) {
+    const std::vector<int> chosen = lf::msaDrawRows(t.slotShuffle ? "pass" : "prefix", t.drawSeed, t.pass, t.P, t.S);
+    const std::vector<int> src = lf::msaSlotSources(chosen, t.slotOcc, t.P, t.slotChains, t.drawSeed, t.pass, t.slotShuffle);
+    fillMsaRows(t, chosen, &src);
+    return;
+  }
   fillMsaRows(t, t.native ? lf::msaNativeRows(t.drawSeed, t.drawMode == "once" ? 0 : t.pass, t.P)
                           : lf::msaDrawRows(t.drawMode, t.drawSeed, t.pass, t.P, t.S));
 }
