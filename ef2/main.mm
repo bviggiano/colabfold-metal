@@ -227,6 +227,7 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--wait-input", 12)) waitInput = true;
     else if (!strncmp(a, "--passes=", 9)) { if (!passesFlag(a, o.passes)) return 1; }
     else if (!strcmp(a, "--defaults")) defaults = true;
+    else if (msaDrawFlag(a)) {}                                  // --msa-draw=slot|native (trunk.mm)
     else if (!strcmp(a, "--profile")) o.profile = true;
     else if (!strcmp(a, "--mem")) setMemoryReport(true);
     else if (!strcmp(a, "--detach-output")) DETACH = true;
@@ -289,8 +290,9 @@ int foldMain(int argc, char** argv) {
   else M.loadBlobResident(esmcBundle, "c", "esmc/blocks/");
   if (!serveDir.empty()) {
     KEEP_TOWER = true;
+    const std::string draw0 = EF2_MSA_DRAW;
     serveJobs("ef2", serveDir, [&](const std::string& input, const std::vector<std::string>& flags) {
-      Opts j = o; j.dir = input; j.out = "fold.pdb"; j.frames.clear();
+      Opts j = o; j.dir = input; j.out = "fold.pdb"; j.frames.clear(); EF2_MSA_DRAW = draw0;
       bool badFlag = false, jobDefaults = false, jobPasses = false;
       for (auto& f : flags) {
         if (!f.compare(0, 6, "--out=")) j.out = f.substr(6);
@@ -300,6 +302,7 @@ int foldMain(int argc, char** argv) {
         else if (!f.compare(0, 9, "--passes=")) { jobPasses = true; if (!passesFlag(f.c_str(), j.passes)) return 1; }
         else if (samplerFlag(f.c_str(), j.sampler, &badFlag)) {}
         else if (!f.compare(0, 9, "--frames=")) j.frames = f.substr(9);
+        else if (msaDrawFlag(f.c_str())) {}
       }
       if (badFlag) return 1;               // (the job fails; the server stays up)
       if (jobDefaults && !jobPasses) j.passes = RUN_DEFAULT_PASSES;

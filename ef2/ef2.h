@@ -55,6 +55,9 @@ void prepareDiffusionWeights();
 bool halfPairBlocks(int C);     // the blocks over a half pair here
 // (z is given back and made again while the blocks run on a half copy: a new pointer)
 // the full ESMFold2's MSA encoder over z_init, in place (trunk.mm)
+// --msa-draw=slot|native: how a drawn row's all-gap chain segments are treated (trunk.mm msaEncode; the default slot)
+extern std::string EF2_MSA_DRAW;
+bool msaDrawFlag(const char* f);
 void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed);
 // lmZ, seed: the released models' recycle (parcae: f/recycle/decay) reads the language model's pair every pass
 void foldingTrunk(int T, int C, const float* zInit, float*& z, int loops, const float* lmZ = nullptr, uint64_t seed = 0);
