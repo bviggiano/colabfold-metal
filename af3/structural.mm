@@ -70,6 +70,10 @@ Structural expandStructural(Trunk& t) {
                                              W(E + "attnBiasPrevBbChain"), W(E + "attnBiasNextBbChain"), W(E + "attnBiasRolePairType"), pairs});
   release(dOrder);
   releaseScratch({"sx.parentSingle", "sx.ln", "sx.hidden", "sx.hiddenH", "sx.proj", "sx.gathered", "sx.projected"});
+  // the residue pair, single, s_inputs and masks stay for OpenDDE's confidence head, which reads the residues
+  s.nRes = nRes; s.resSingle = t.single; s.resPair = t.pair; s.resTargetFeat = t.targetFeat;
+  s.resSeqMask = t.seqMask; s.resPairMask = t.pairMask; s.resMasks = t.masks;
+  t.single = t.pair = t.targetFeat = t.seqMask = t.pairMask = nullptr;
   freeTrunk(t);
   t.n = nRes;
   // the masks, from the structural batch's own seq mask
@@ -95,7 +99,8 @@ Structural expandStructural(Trunk& t) {
 }
 void freeStructural(Structural& s) {
   for (const void* p : {(const void*)s.single, (const void*)s.pair, (const void*)s.targetFeat, (const void*)s.bias, (const void*)s.seqMask,
-                        (const void*)s.pairMask})
+                        (const void*)s.pairMask, (const void*)s.resSingle, (const void*)s.resPair, (const void*)s.resTargetFeat,
+                        (const void*)s.resSeqMask, (const void*)s.resPairMask})
     if (p) release(p);
   s = Structural{};
 }
@@ -103,7 +108,7 @@ void freeStructural(Structural& s) {
 // ---------------------------------------------------------------- OpenDDE's confidence head
 // the structural tokens' coordinates, refined pair and single, s_inputs: pLDDT per structural atom slot, PAE, PDE and
 // the TM term per structural pair (d0 from `tmTokens`, the residue count pTM is reported over)
-DdeConfidence ddeConfidence(Structural& st, const float* coords, int dense, int tmTokens, bool lastSample) {
+DdeConfidence ddeConfidence(Structural& st, const float* coords, int dense, int tmTokens, bool lastSample, bool residueTokens) {
   const std::string P = "ddeConfidence.";
   int n = st.n, C = metaI(P + "pairChannels"), Cs = metaI(P + "singleChannels"), F = metaI(P + "singleInputChannels");
   int bins = metaI(P + "distanceBins"), paeBins = metaI(P + "paeBins"), pdeBins = metaI(P + "pdeBins");
@@ -167,7 +172,10 @@ DdeConfidence ddeConfidence(Structural& st, const float* coords, int dense, int 
     const int nRes = (int)M.meta("batch.tokens");
     const int* parent = M.hostI("structural.parent"); const int* rAsym = M.hostI("batch.asymId"); const float* rSeq = M.hostF("batch.seqMask");
     std::vector<int> chainOf(n, -1); std::vector<float> live(n, 0.f);
-    for (int i = 0; i < n; ++i) if (parent[i] >= 0 && parent[i] < nRes && rSeq[parent[i]] > 0) { chainOf[i] = rAsym[parent[i]]; live[i] = 1.f; }
+    for (int i = 0; i < n; ++i) {
+      const int r = residueTokens ? i : parent[i];      // (residueTokens: each token its own residue)
+      if (r >= 0 && r < nRes && rSeq[r] > 0) { chainOf[i] = rAsym[r]; live[i] = 1.f; }
+    }
     const std::vector<float> lg = download(logits, (size_t)pairs * paeBins);
     out.tmChain = interfaceTmTerm(lg.data(), n, paeBins, paeC.data(), chainOf.data(), live.data(), rAsym, rSeq, nRes);
   }

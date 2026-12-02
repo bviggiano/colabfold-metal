@@ -83,29 +83,35 @@ struct Options {
   uint64_t seed = 42; bool seedGiven = false;
 };
 
-// OpenDDE's head on the structural tokens, mapped back to the residues: atoms through residueAtomGather, pairs through
-// each residue's representative (backbone) subtoken. xk (the structural atoms) is replaced by the residues' atoms.
+// OpenDDE's head on the RESIDUES, as native OpenDDE v1 runs it (pair_output_space "residue": select_pair_output_branch
+// hands the head the trunk's residue single and pair from before the structural expansion, the residue s_inputs, each
+// residue's pseudo-beta and no structural attention bias). It ran on the structural sub-tokens, as af3-any-model's
+// opendde_confidence does: a 60-residue chain read pLDDT 88.2 against native's 75.8-78.0 and the confidence barely moved
+// between samples (cuda/af3, colabfold-cuda 1052807). xk (the structural atoms) is replaced by the residues' atoms.
 ConfidenceOut structuralConfidence(Structural& st, const float* coords, std::vector<float>& xk, int nRes, int dense,
                                    const std::vector<int>& resAsym, bool lastSample) {
-  DdeConfidence dc = ddeConfidence(st, coords, dense, nRes, lastSample);
-  int nD = st.n;
-  const int* gather = M.hostI("structural.residueAtomGather"); const int* rep = M.hostI("structural.residueRepToken");
+  (void)coords; (void)lastSample;       // (the structural pseudo-beta and the structural pair's release: not this head's)
+  const int* gather = M.hostI("structural.residueAtomGather");
   ConfidenceOut ck;
   std::vector<float> xr((size_t)nRes * dense * 3, 0.f);
-  ck.plddt.assign((size_t)nRes * dense, 0.f);
   for (size_t a = 0; a < (size_t)nRes * dense; ++a) {
     if (gather[a] < 0) continue;
     for (int d = 0; d < 3; ++d) xr[a * 3 + d] = xk[(size_t)gather[a] * 3 + d];
-    ck.plddt[a] = dc.plddt[gather[a]];
   }
   xk = std::move(xr);
-  ck.pae.resize((size_t)nRes * nRes); ck.pde.resize((size_t)nRes * nRes);
-  std::vector<float> term((size_t)nRes * nRes), chainTerm((size_t)nRes * nRes);
-  for (int i = 0; i < nRes; ++i)
-    for (int j = 0; j < nRes; ++j) {
-      size_t from = (size_t)rep[i] * nD + rep[j], to = (size_t)i * nRes + j;
-      ck.pae[to] = dc.pae[from]; ck.pde[to] = dc.pde[from]; term[to] = dc.tmTerm[from]; chainTerm[to] = dc.tmChain[from];
-    }
+  const int* rpb = M.hostI("batch.tokenAtomsToPseudoBeta.indices"); const float* rpm = M.hostF("batch.tokenAtomsToPseudoBeta.mask");
+  std::vector<float> rbeta((size_t)nRes * 3, 0.f);
+  for (int r = 0; r < nRes; ++r) if (rpm[r]) for (int d = 0; d < 3; ++d) rbeta[r * 3 + d] = xk[(size_t)rpb[r] * 3 + d];
+  float* dRBeta = scratch<float>("main.rbeta", rbeta.size());
+  upload(dRBeta, rbeta.data(), rbeta.size() * 4);
+  Structural res{};
+  res.n = nRes; res.single = st.resSingle; res.pair = st.resPair; res.targetFeat = st.resTargetFeat; res.bias = nullptr;
+  res.seqMask = st.resSeqMask; res.pairMask = st.resPairMask; res.masks = st.resMasks;
+  if (!res.pair || !res.single || !res.targetFeat) die("OpenDDE's confidence head: the trunk's residue outputs were not kept");
+  DdeConfidence dc = ddeConfidence(res, dRBeta, dense, nRes, false, true);
+  ck.plddt = std::move(dc.plddt);
+  ck.pae = std::move(dc.pae); ck.pde = std::move(dc.pde);
+  std::vector<float> term = std::move(dc.tmTerm), chainTerm = std::move(dc.tmChain);
   const std::vector<char> frame = tokenFrameMask(nRes);   // (pTM's anchors: AF3's pae_single_mask)
   auto reduce = [&](bool interOnly) {
     double bestTm = -1e30; bool any = false;
@@ -152,7 +158,8 @@ int foldInput(const std::string& dir, Options o) {
     // (1.66 GB) over what was held at this check
     if (flag("trunk.dialect.structuralTokens") && M.has("sbatch.tokens")) {
       const double ns = M.meta("sbatch.tokens");
-      peak = std::max(peak, (double)allocated() + OPENDDE_STRUCTURAL_FACTOR * ns * ns * metaI("trunk.embedder.pairChannels") * 4);
+      // (and the residue pair, kept through the diffusion for the confidence head)
+      peak = std::max(peak, (double)allocated() + (OPENDDE_STRUCTURAL_FACTOR * ns * ns + (double)n * n) * metaI("trunk.embedder.pairChannels") * 4);
     }
     if (!foldFits("af3", peak)) { M.unloadInput(); return 1; }
   }

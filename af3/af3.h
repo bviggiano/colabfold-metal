@@ -235,9 +235,14 @@ struct ConfidenceOut { std::vector<float> plddt, pae, pde, tmTerm; double meanPl
 ConfidenceOut confidenceHead(Trunk& t, const float* pseudoBeta, bool lastSample = false);
 
 // ---------------------------------------------------------------- OpenDDE's structural tokens (structural.mm)
-struct Structural { int n; float *single, *pair, *targetFeat, *bias, *seqMask, *pairMask; Masks masks; };
+// (res*: the trunk's RESIDUE outputs, kept past the expansion for OpenDDE's confidence head - native v1's pair_output_space
+// "residue" - and released with the rest)
+struct Structural { int n; float *single, *pair, *targetFeat, *bias, *seqMask, *pairMask; Masks masks;
+                    int nRes = 0; float *resSingle = nullptr, *resPair = nullptr, *resTargetFeat = nullptr, *resSeqMask = nullptr,
+                    *resPairMask = nullptr; Masks resMasks; };
 Structural expandStructural(Trunk& t);     // reads the residue batch: before sbatch.* is swapped in
 void freeStructural(Structural& s);
 struct DdeConfidence { std::vector<float> plddt, pae, pde, tmTerm, tmChain; };   // (tmChain: the interface term)
-DdeConfidence ddeConfidence(Structural& st, const float* coords, int dense, int tmTokens, bool lastSample = false);
+DdeConfidence ddeConfidence(Structural& st, const float* coords, int dense, int tmTokens, bool lastSample = false,
+                            bool residueTokens = false);
 #include "frames.h"   // (the pTM conventions: AF3's interface TM term, the frames pTM anchors on)
