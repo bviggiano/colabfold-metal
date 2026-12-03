@@ -1,6 +1,10 @@
 // The AlphaFold 3 lineage's kernels (af3/): derived weights, the embedder's features, the attention biases, the
 // MSA stack's pair-weighted averaging and outer product, the distogram. cuda/af3/src is the reading.
 
+// Boltz-2's bond-type embedding index from the port's bond code (1 single .. 4 aromatic, 5 covalent; 0 none): genuine
+// Boltz-2 feeds bond_type_ids + 1 (boltz/data/tokenize/boltz2.py), af3-any-model's model (orders + 1); cuda/af3's trunk.cuh
+inline int boltzBondType(int code) { return code > 0 && code < 6 ? code + 1 : 0; }
+
 // ---------------------------------------------------------------- derived weights
 kernel void af3_concat_part(LF_ARGS(ConcatPartArgs)) {
   uint t = (uint)LF_INDEX;
@@ -190,7 +194,7 @@ kernel void af3_bond_embed(LF_ARGS(BondEmbedArgs)) {
     float4 v = float4(0.f);
     if (a.bonds && a.w) v += a.bonds[p] * ((device const float4*)a.w)[c4];
     if (a.table) {
-      int o = a.orders ? (int)a.orders[p] : 0;
+      int o = a.orders ? boltzBondType((int)a.orders[p]) : 0;
       if (o < 0 || o >= 7) o = 0;
       v += ((device const float4*)a.table)[o * C4 + c4] + ((device const float4*)a.unspecified)[c4];
     }
@@ -202,7 +206,7 @@ kernel void af3_bond_embed(LF_ARGS(BondEmbedArgs)) {
   float v = 0.f;
   if (a.bonds && a.w) v += a.bonds[p] * a.w[c];
   if (a.table) {
-    int o = a.orders ? (int)a.orders[p] : 0;
+    int o = a.orders ? boltzBondType((int)a.orders[p]) : 0;
     if (o < 0 || o >= 7) o = 0;
     v += a.table[o * a.C + c] + a.unspecified[c];
   }
@@ -2036,7 +2040,7 @@ kernel void af3_reembed_pair(LF_ARGS(ReembedPairArgs)) {
     uint C4 = a.C >> 2;
     if (t >= (ulong)a.n * a.n * C4) return;
     uint ij = lf_udiv((uint)t, C4), c4 = (uint)t - ij * C4, i = lf_udiv(ij, a.n), j = ij - i * a.n;
-    int o = a.orders ? (int)a.orders[ij] : 0;
+    int o = a.orders ? boltzBondType((int)a.orders[ij]) : 0;
     if (o < 0 || o >= 7) o = 0;
     ((device float4*)a.pair)[t] += ((device const float4*)a.right)[i * C4 + c4] +
                                    ((device const float4*)a.left)[j * C4 + c4] +
@@ -2048,7 +2052,7 @@ kernel void af3_reembed_pair(LF_ARGS(ReembedPairArgs)) {
   }
   if (t >= (ulong)a.n * a.n * a.C) return;
   uint ij = lf_udiv((uint)t, a.C), c = (uint)t - ij * a.C, i = lf_udiv(ij, a.n), j = ij - i * a.n;
-  int o = a.orders ? (int)a.orders[ij] : 0;
+  int o = a.orders ? boltzBondType((int)a.orders[ij]) : 0;
   if (o < 0 || o >= 7) o = 0;
   a.pair[t] += a.right[i * a.C + c] + a.left[j * a.C + c] + a.Wd[a.bin[ij] * a.C + c] * a.pairMask[ij] +
                (a.bonds ? a.bonds[ij] * a.wBond[c] : 0.f) + a.wBondType[o * a.C + c] + a.unspecified[c];
