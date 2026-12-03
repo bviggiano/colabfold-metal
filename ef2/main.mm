@@ -105,6 +105,11 @@ int foldInput(const Opts& o) {
   if (M.meta("meta/msaBlocks", 0) > 0) {        // the full ESMFold2: the alignment's encoder over z_init, which it replaces
     double m0 = now();
     msaEncode(zi, sInputs, T, C, Si, o.seed);
+    if ((int)M.meta("meta/msa_depth") > (int)M.meta("meta/msaMaxDepth"))     // (each pass its own row draw: ef2.h)
+      EF2_PASS_MSA = [=](float* z0, int pass) {
+        zInit(T, C, sInputs, Si, nullptr, z0);
+        msaEncode(z0, sInputs, T, C, Si, o.seed, pass);
+      };
     mt::sync();
     printf("msa encoder %.1f ms (%d rows)\n", ms(m0), std::min((int)M.meta("meta/msa_depth"), (int)M.meta("meta/msaMaxDepth")));
   }
@@ -114,6 +119,7 @@ int foldInput(const Opts& o) {
   if (o.profile) profileStart();
   int loops = o.passes > 0 ? o.passes : M.has("meta/loops") ? (int)M.meta("meta/loops") + 1 : 4;
   foldingTrunk(T, C, zi, z, loops, lmZ, o.seed);
+  EF2_PASS_MSA = nullptr;
   if (lmZ) { release(lmZ); lmZ = nullptr; }
   mt::sync();
   if (o.profile) profileReport("trunk", 25);

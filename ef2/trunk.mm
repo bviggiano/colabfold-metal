@@ -1,3 +1,4 @@
+#include <functional>
 #include <map>
 // z_init, the recycle and the 24-block pair trunk, and the contact map (cuda/ef2/src/trunk.cuh is the reading):
 //
@@ -132,6 +133,7 @@ void prepareTrunkWeights() {
 }
 bool halfPairBlocks(int C) { return C % 8 == 0; }
 
+std::function<void(float*, int)> EF2_PASS_MSA;
 void foldingTrunk(int T, int C, const float* zi, float*& z, int loops, const float* lmZ, uint64_t seed) {
   size_t P = (size_t)T * T;
   float* mask = scratch<float>("trunk.mask", P);
@@ -144,13 +146,14 @@ void foldingTrunk(int T, int C, const float* zi, float*& z, int loops, const flo
     // LayerNorm'd and projected, into a per-channel decay of z, and runs the trunk; after the last pass the readout and
     // the coda (biohub's modeling_esmfold2.py _run_one_loop and forward). The float pair throughout.
     if (!lmZ) die("the parcae recycle needs the language model's pair");
-    const float p = (float)M.meta("meta/lmDropout");
+    const float p = EF2_FOLD_LM_DROPOUT;
     const int blocksN = (int)M.meta("meta/blocks"), lmBlocks = (int)M.meta("meta/lmEncoderBlocks"),
               codaBlocks = (int)M.meta("meta/codaBlocks");
     run1d("ef2_trunc_normal", P * C, TruncNormalArgs{z, P * C, seed ^ 0x5eedull, sqrtf(2.f / (5.f * C)), 0});
     float* inject = scratch<float>("trunk.inject", P * C);
     float* y = scratch<float>("trunk.y", chunk * C);
     for (int loop = 0; loop < loops; ++loop) {
+      if (loop > 0 && EF2_PASS_MSA) EF2_PASS_MSA(const_cast<float*>(zi), loop);   // (pass 0's: before the trunk)
       if (p > 0.f) run1d("ef2_dropout", P * C, DropoutArgs{lmZ, inject, P * C, seed, (uint64_t)(1000 + loop), p, 0});
       else copy(inject, lmZ, P * C * 4);
       for (int b = 0; b < lmBlocks; ++b) trunkBlock(inject, mask, T, C, "lmEncoder/blocks", b, b + 1 < lmBlocks);
@@ -313,11 +316,12 @@ bool msaDrawFlag(const char* f) {
   EF2_MSA_DRAW = v;
   return true;
 }
-void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed) {
+void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed, int pass) {
   const int depth = (int)M.meta("meta/msa_depth"), Cm = (int)M.meta("meta/msaChannels");
   const int maxDepth = (int)M.meta("meta/msaMaxDepth");
   const float rate = (float)M.meta("meta/msaColumnMaskRate");
-  std::mt19937_64 rng(seed ^ 0x4d5341ull);
+  std::mt19937_64 rng(msaPassSeed(seed, pass));          // the pass's row draw
+  std::mt19937_64 colRng(seed ^ 0x434f4cull);            // the fold's column mask: the same draw every pass
   std::vector<int> keep(depth);
   for (int s = 0; s < depth; ++s) keep[s] = s;
   if (depth > maxDepth) {
@@ -343,7 +347,7 @@ void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t s
     for (int t = 0; t < T; ++t) cols[asym[t]].push_back(t);
     std::vector<char> drawn(depth, 0);
     for (int k : keep) drawn[k] = 1;
-    std::mt19937_64 slotRng(seed ^ 0x534c4f54ull);
+    std::mt19937_64 slotRng(msaPassSeed(seed, pass) ^ 0x534c4f54ull);
     auto holds = [&](const int* r, const std::vector<int>& cs) { for (int t : cs) if (r[t] >= 2) return true; return false; };
     for (auto& [chain, cs] : cols) {
       std::vector<int> donors;
@@ -360,7 +364,7 @@ void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t s
   if (S > 1 && rate > 0.f) {
     std::uniform_real_distribution<float> u(0.f, 1.f);
     for (int t = 0; t < T; ++t)
-      if (u(rng) < rate) for (int s = 1; s < S; ++s) mask[(size_t)s * T + t] = 0.f;
+      if (u(colRng) < rate) for (int s = 1; s < S; ++s) mask[(size_t)s * T + t] = 0.f;
   }
   size_t R = (size_t)S * T, P = (size_t)T * T;
   int* rowsD = scratch<int>("msa.rows", R); float* delD = scratch<float>("msa.del", R); float* maskD = scratch<float>("msa.mask", R);

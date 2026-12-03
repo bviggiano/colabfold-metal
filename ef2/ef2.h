@@ -7,6 +7,7 @@
 #include "host.h"
 #include "model.h"
 #include <string>
+#include <functional>
 #include <vector>
 
 using namespace mt;
@@ -58,7 +59,15 @@ bool halfPairBlocks(int C);     // the blocks over a half pair here
 // --msa-draw=slot|native: how a drawn row's all-gap chain segments are treated (trunk.mm msaEncode; the default slot)
 extern std::string EF2_MSA_DRAW;
 bool msaDrawFlag(const char* f);
-void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed);
+// pass: the trunk pass this encoding is for - biohub runs the MSA encoder inside every pass on a fresh row draw (esm
+// 3.4.1 and 3.5.0 _run_one_loop), the column mask the fold's; cuda/ef2's msa.cuh. EF2_PASS_MSA: main.mm sets it past
+// msaMaxDepth rows, and the trunk calls it at the top of every pass after the first
+inline uint64_t msaPassSeed(uint64_t seed, int pass) { return seed ^ 0x4d5341ull ^ ((uint64_t)pass * 0x9e3779b97f4a7c15ull); }
+void msaEncode(float* zi, const float* sInputs, int T, int C, int Si, uint64_t seed, int pass = 0);
+extern std::function<void(float*, int)> EF2_PASS_MSA;
+// the language model's per-pass dropout: biohub's ESMFold2Processor.fold sets 0.3 on every released model over the
+// checkpoints' 0.25 (meta/lmDropout); cuda/ef2's trunk.cuh
+constexpr float EF2_FOLD_LM_DROPOUT = 0.3f;
 // lmZ, seed: the released models' recycle (parcae: f/recycle/decay) reads the language model's pair every pass
 void foldingTrunk(int T, int C, const float* zInit, float*& z, int loops, const float* lmZ = nullptr, uint64_t seed = 0);
 // the page's contact map: the softmax mass under each pair's threshold - [T * T] on the host
