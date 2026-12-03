@@ -27,8 +27,19 @@ Trunk makeTrunk(const float* targetFeat, int msaCap) {
   // gaps in a pass's rows filled from that chain's own undrawn rows - chai-1's prefix in file order
   t.drawMode = MSA_DRAW;
   const bool chaiRows = flag("trunk.dialect.chaiMsaFeatures");
+  // chai-1 reads its WHOLE alignment every recycle (chai-lab 0.6.1: recycle_msa_subsample=0, up to FULL_DEPTH 16,384
+  // rows) - cuda/af3's trunk.cuh, CHAI_MSA_DEPTH: AF3's 1,024 lost CASP17 9zcl's TCR docking (TM 0.82 against genuine
+  // Chai-1's 0.93 on identical alignments). A --max-msa below the featuriser's default 1,024 still sets fewer. (Unified
+  // memory holds the whole alignment's MSA buffers; cuda/ row-blocks them on a short card). Its rows are chai-lab's own
+  // (the quota, numpy's quicksort, the pairing, the joined dedup: at most 16,384), never drawn or slot-filled
+  if (chaiRows && M.has("batch.numMsa")) {
+    const int asked = (int)M.meta("batch.numMsa");
+    t.S = std::min(t.P, asked < 1024 ? asked : 16384);
+  }
   t.slot = t.drawMode == "slot";
-  t.drawn = t.P > t.S && M.has("batch.numMsa") && (!chaiRows || t.slot) && t.drawMode != "prefix";
+  // (chai-1 never: chai-lab reads its joined rows as they are - cpp/featurise/chai_pool.h - and batch.msaSource /
+  // msaPaired are per POOL cell)
+  t.drawn = t.P > t.S && M.has("batch.numMsa") && !chaiRows && t.drawMode != "prefix";
   // ...and protenix's own: a random COUNT of the whole pool every pass, no num_msa cap (shared/af3/msa-draw.js)
   t.native = flag("trunk.dialect.msaNativeSample") && M.has("batch.numMsa") && t.drawMode != "prefix";
   if (t.native) { t.S = t.P; t.drawn = t.P > 1; }
@@ -309,7 +320,8 @@ static void embed(Trunk& t) {
     run1d("af3_chai_msa_embed", (t.Cm & 3) ? rows * t.Cm : rows * (t.Cm >> 2),
           ChaiMsaEmbedArgs{t.msaRows, t.deletion, t.msaMask, M.i("batch.features.asymId"), M.has("batch.isLigand") ? M.i("batch.isLigand") : nullptr,
                            chainHit, W(E + "msaActivations"), W(E + "msaActivationsBias"), fromSingle, t.msa,
-                           M.has("batch.msaSource") ? M.i("batch.msaSource") : nullptr, rows, (uint)n, (uint)t.Cm,
+                           M.has("batch.msaSource") ? M.i("batch.msaSource") : nullptr,
+                           M.has("batch.msaPaired") ? M.i("batch.msaPaired") : nullptr, rows, (uint)n, (uint)t.Cm,
                            (uint)chains, pairedRows});
   } else {
     // the MSA: its features projected, plus the target's projection broadcast over the rows

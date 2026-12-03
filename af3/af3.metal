@@ -2426,14 +2426,15 @@ kernel void af3_chai_msa_embed(LF_ARGS(ChaiMsaEmbedArgs)) {
     uint C4 = a.C >> 2;
     if (t >= a.count * C4) return;
     uint row = lf_udiv((uint)t, C4), c4 = (uint)t - row * C4, s = lf_udiv(row, a.n), token = row - s * a.n;
-    bool paired = s > 0 && s < a.pairedRows && a.msaMask[row] != 0.f && a.chainHit[s * a.chains + a.asym[token]] != 0
+    bool paired = a.pairedCell ? a.pairedCell[row] != 0
+               : s > 0 && s < a.pairedRows && a.msaMask[row] != 0.f && a.chainHit[s * a.chains + a.asym[token]] != 0
                && a.chainHit[s * a.chains + a.asym[0]] != 0;
     float d = a.del[row];
     int code = a.rows[row];
     if (a.isLigand && a.isLigand[token]) code = s == 0 ? 20 : 31;      // (chai's query row: unknown, the rest: its mask class)
     device const float4* W4 = (device const float4*)a.W;
     float4 v = ((device const float4*)a.bias)[c4] + (paired ? W4[c4] : float4(0.f)) +
-               W4[(1 + (s == 0 ? 4 : a.source ? a.source[s] : 2)) * C4 + c4] +
+               W4[(1 + (a.pairedCell ? a.source[row] : s == 0 ? 4 : a.source ? a.source[s] : 2)) * C4 + c4] +
                atan(d / 3.f) * (2.f / M_PI_F) * W4[7 * C4 + c4] + clamp(d, 0.f, 1.f) * W4[8 * C4 + c4] +
                (code >= 0 && code < 32 ? W4[(9 + code) * C4 + c4] : float4(0.f));
     ((device float4*)a.msa)[t] = v + ((device const float4*)a.fromSingle)[token * C4 + c4];
@@ -2441,12 +2442,13 @@ kernel void af3_chai_msa_embed(LF_ARGS(ChaiMsaEmbedArgs)) {
   }
   if (t >= a.count * a.C) return;
   uint row = lf_udiv((uint)t, a.C), c = (uint)t - row * a.C, s = lf_udiv(row, a.n), token = row - s * a.n;
-  bool paired = s > 0 && s < a.pairedRows && a.msaMask[row] != 0.f && a.chainHit[s * a.chains + a.asym[token]] != 0
+  bool paired = a.pairedCell ? a.pairedCell[row] != 0
+             : s > 0 && s < a.pairedRows && a.msaMask[row] != 0.f && a.chainHit[s * a.chains + a.asym[token]] != 0
              && a.chainHit[s * a.chains + a.asym[0]] != 0;
   float d = a.del[row];
   int code = a.rows[row];
   if (a.isLigand && a.isLigand[token]) code = s == 0 ? 20 : 31;      // (chai's query row: unknown, the rest: its mask class)
-  float v = a.bias[c] + (paired ? a.W[c] : 0.f) + a.W[(1 + (s == 0 ? 4 : a.source ? a.source[s] : 2)) * a.C + c] +
+  float v = a.bias[c] + (paired ? a.W[c] : 0.f) + a.W[(1 + (a.pairedCell ? a.source[row] : s == 0 ? 4 : a.source ? a.source[s] : 2)) * a.C + c] +
             atan(d / 3.f) * (2.f / M_PI_F) * a.W[7 * a.C + c] + clamp(d, 0.f, 1.f) * a.W[8 * a.C + c] +
             (code >= 0 && code < 32 ? a.W[(9 + code) * a.C + c] : 0.f);
   a.msa[t] = v + a.fromSingle[token * a.C + c];

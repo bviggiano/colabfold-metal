@@ -214,8 +214,10 @@ struct ChaiRelEncArgs { RelIdx r; CP(float) W; CP(float) bias; CP(float) ce; CP(
 // (is_paired: a homolog row of the paired block, on a live token whose chain and whose row's first token's chain both
 // have a hit there - chainHit [S][chains], af3_chai_chain_hit)
 struct ChaiMsaEmbedArgs { CP(int) rows; CP(float) del; CP(float) msaMask; CP(int) asym; CP(int) isLigand; CP(int) chainHit; CP(float) W;
-                          CP(float) bias; CP(float) fromSingle; DP(float) msa; CP(int) source; u64 count; uint n, C, chains,
-                          pairedRows; };   // (source: batch.msaSource, each row's database; null reads UNIREF90)
+                          CP(float) bias; CP(float) fromSingle; DP(float) msa; CP(int) source; CP(int) pairedCell; u64 count;
+                          uint n, C, chains, pairedRows; };
+// (pairedCell, with source: batch.msaPaired / msaSource, each CELL's IsPairedMSA and database as chai-lab gives them -
+// cpp/featurise/chai_pool.h; without it source is each row's database, null reading UNIREF90)
 struct ChaiChainHitArgs { CP(int) rows; CP(float) msaMask; CP(int) asym; DP(int) hit; u64 count; uint n, chains; };
 // the grouped outer product: [S][n][G K] -> [G][S][n][K]; P_g [(i, k)][(j, l)] (bi rows i) -> [(i, j)][(g, k, l)]
 struct GroupMajorArgs { CP(float) x; CP(float) y; CP(float) mask; DP(float) out; DP(float) outY; uint S, n, G, K; };
