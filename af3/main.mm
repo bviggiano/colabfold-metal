@@ -159,7 +159,15 @@ int foldInput(const std::string& dir, Options o) {
     }
     if (flag("trunk.dialect.msaNativeSample") && M.has("batch.numMsa") && MSA_DRAW != "prefix") rows = pool;
     double msa = (double)rows * n * metaI("trunk.embedder.msaChannels") * 4;
-    double peak = (double)allocated() + AF3_PAIR_FACTOR * pair + AF3_MSA_FACTOR * msa;
+    // (a deep read runs its MSA modules a block of rows at a time - trunk.mm msaBlocked, at the trunk's own rule - and holds
+    // whole only the MSA (1 per byte of it) and the outer product's L and R: half, O/Cm - chai-1's grouped one, its L, R
+    // and their group-major copies in float, 4 O/Cm - with 0.3 for the blocks. Counted, not measured: metal/README.md)
+    double msaFactor = AF3_MSA_FACTOR;
+    if (rows > 1024) {
+      const double O = M.meta("trunk.msaBlocks.0.outerProductMean.outerChannels", 32), Cm = metaI("trunk.embedder.msaChannels");
+      msaFactor = 1.3 + (flag("trunk.dialect.groupedOuterProduct") ? 4 * O / Cm : O / Cm);
+    }
+    double peak = (double)allocated() + AF3_PAIR_FACTOR * pair + msaFactor * msa;
     // OpenDDE folds past its trunk on its structural tokens, and that is its peak - the refiner and then the confidence
     // head on the structural f32 pair, with the trunk's given back - so it is asked too, before the trunk runs (cuda/af3's
     // a71ca0eb). Measured on the M2 at 8 copies of 6MRR (544 residues, 1,040 structural tokens): the trunk's estimate

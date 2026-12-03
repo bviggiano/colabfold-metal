@@ -53,6 +53,11 @@ Trunk makeTrunk(const float* targetFeat, int msaCap) {
     t.slotShuffle = !chaiRows;
   }
   t.Smax = t.S;
+  t.msaBlocked = t.Smax > 1024;
+  {   // rows a block: ~64M elements of the widest per-row tensor (the attention's values, or the MSA itself)
+    const size_t widest = (size_t)t.n * std::max<int>(t.Cm, 256);
+    t.msaBlockRows = (int)std::max<size_t>(1, std::min<size_t>((size_t)t.Smax, ((size_t)64 << 20) / widest));
+  }
   if (M.meta("trunk.dialect.recycleMcDropout", 0) > 0) {
     const double rate = M.meta("trunk.dialect.recycleMcDropout");
     t.mcThreshold = lf::mcDropoutThreshold(rate); t.mcScale = (float)(1.0 / (1.0 - rate));
@@ -350,8 +355,21 @@ static void outerProductMean(Trunk& t, const std::string& pre, const std::string
   int L = t.n, S = t.S, Cm = t.Cm, C = t.C;
   int O = metaI(pre + ".outerChannels");
   size_t rows = (size_t)S * L, pairs = (size_t)L * L;
-  half* xn = takePairLn(t.msa, pre + ".layerNormInput");
-  if (!xn) {
+  half* lt = nullptr; half* rt = nullptr;
+  half* xn = t.msaBlocked ? nullptr : takePairLn(t.msa, pre + ".layerNormInput");
+  if (t.msaBlocked) {
+    // (a deep read: the LayerNorm and the projections a block of rows at a time - L and R stay whole, the contraction over
+    // the rows needs them; each row's arithmetic, the same values)
+    lt = scratch<half>("opm.left", rows * O); rt = scratch<half>("opm.right", rows * O);
+    const size_t br = (size_t)t.msaBlockRows * L;
+    half* xb = scratch<half>("opm.xn", std::min(rows, br) * Cm);
+    for (size_t r0 = 0; r0 < rows; r0 += br) {
+      const size_t r = std::min(br, rows - r0);
+      ln(t.msa + r0 * Cm, xb, r, Cm, pre + ".layerNormInputScale", pre + ".layerNormInputOffset");
+      linH(xb, pre + ".leftProjection", lt + r0 * O, r, Cm, O, Wopt(pre + ".leftProjectionBias"));
+      linH(xb, pre + ".rightProjection", rt + r0 * O, r, Cm, O, Wopt(pre + ".rightProjectionBias"));
+    }
+  } else if (!xn) {
     xn = scratch<half>("opm.xn", rows * Cm);
     if (!dualMsaNorm.empty() && hasW(dualMsaNorm + "Scale")) {
       half* xn2 = scratch<half>("mnorm.m2", rows * Cm);
@@ -362,9 +380,11 @@ static void outerProductMean(Trunk& t, const std::string& pre, const std::string
       ln(t.msa, xn, rows, Cm, pre + ".layerNormInputScale", pre + ".layerNormInputOffset");
     }
   }
-  half* lt = scratch<half>("opm.left", rows * O); half* rt = scratch<half>("opm.right", rows * O);
-  linH(xn, pre + ".leftProjection", lt, rows, Cm, O, Wopt(pre + ".leftProjectionBias"));      // (rf3's biases, before the mask)
-  linH(xn, pre + ".rightProjection", rt, rows, Cm, O, Wopt(pre + ".rightProjectionBias"));
+  if (!t.msaBlocked) {
+    lt = scratch<half>("opm.left", rows * O); rt = scratch<half>("opm.right", rows * O);
+    linH(xn, pre + ".leftProjection", lt, rows, Cm, O, Wopt(pre + ".leftProjectionBias"));      // (rf3's biases, before the mask)
+    linH(xn, pre + ".rightProjection", rt, rows, Cm, O, Wopt(pre + ".rightProjectionBias"));
+  }
   // 🔴 PAST 1024 ROWS THE SUM BELOW IS HELD AT 1024 ROWS' MAGNITUDE (cuda/af3's outerProductMean, where protenix2's
   // 128-channel MSA overflowed float16 at ~4,700 rows of 8S83 - one token's sums inf, its pair row NaN): the left operand
   // scaled down by a power of two, the projection's alpha back up. Exact, and nothing at or under 1024 rows moves.
@@ -529,6 +549,55 @@ static void msaAttention(Trunk& t, const std::string& pre, const std::string& pa
   }
   lin(gated, pre + ".outputProjection", t.msa, rows, Wd, Cm, 1.f);
 }
+// msaAttention for a DEEP read (t.msaBlocked): the same arithmetic a block of rows at a time - each row's values, gate
+// and output are its own, and the weights (off the pair) are shared - so nothing MSA-sized is held but the MSA itself.
+// chai-1's parallel transition runs on each block once that block's norm is taken, as the whole form runs it once the
+// whole MSA's is: both read the pre-update rows. No norm is emitted across modules (msaBlock asks none).
+static void msaAttentionBlocked(Trunk& t, const std::string& pre, const std::string& parallelTransition,
+                                const std::string& nextPairNorm, bool computeKeyMask) {
+  int n = t.n, S = t.S, Cm = t.Cm, C = t.C;
+  int heads = metaI(pre + ".heads"), d = metaI(pre + ".dimension"), Wd = heads * d;
+  size_t pairs = (size_t)n * n;
+  half* pln = pairLn(t.pair, pairs, C, pre + ".pairNorm", nextPairNorm);     // (pair-sized: emitted as the whole form does)
+  float* flat = scratch<float>("msaatt.flat", pairs * heads);
+  lin(pln, pre + ".pairLogits", flat, pairs, C, heads);
+  const bool chaiMask = flag("trunk.dialect.chaiMsaFeatures");
+  const float* keyMask = t.seqMask;
+  if (!chaiMask) {
+    float* km = scratch<float>("mnorm.keymask", n);
+    if (computeKeyMask) run1d("af3_key_mask", n, KeyMaskArgs{t.msaMask, km, (uint)S, (uint)n});
+    keyMask = km;
+  }
+  int ldw = (n + 7) / 8 * 8;
+  half* w = scratch<half>("msaatt.w", (size_t)heads * n * ldw);
+  run("af3_msa_weights", Grid{(uint32_t)(heads * n), 1, 1}, 256, MsaWeightsArgs{flat, keyMask, w, (uint)n, (uint)heads, (uint)ldw, 0});
+  const int Sb = std::min(t.msaBlockRows, S);
+  const size_t br = (size_t)Sb * n;
+  half* xn = scratch<half>("msaatt.ln", br * Cm);
+  half* v = scratch<half>("msaatt.v", br * Wd);
+  half* vh = scratch<half>("msaatt.vh", (size_t)Sb * ldw * Wd);
+  half* oh = scratch<half>("msaatt.oh", br * Wd);
+  half* gate = scratch<half>("msaatt.gate", br * Wd);
+  half* gated = scratch<half>("msaatt.gated", br * Wd);
+  for (int s0 = 0; s0 < S; s0 += Sb) {
+    const int sc = std::min(Sb, S - s0);
+    const size_t r = (size_t)sc * n;
+    float* m = t.msa + (size_t)s0 * n * Cm;
+    ln(m, xn, r, Cm, pre + ".actNormScale", pre + ".actNormOffset");
+    if (!parallelTransition.empty()) transition(m, r, Cm, parallelTransition, "", "", "msatr.");
+    linH(xn, pre + ".vProjection", v, r, Cm, Wd);
+    const float* vMask = chaiMask ? t.msaMask + (size_t)s0 * n : nullptr;
+    if (d % 8 == 0 && (size_t)sc * ldw * Wd < ((size_t)1 << 32))
+      run1d("af3_msa_v_heads8", (size_t)sc * ldw * Wd / 8, MsaVHeadsArgs{v, vh, vMask, (uint)sc, (uint)n, (uint)heads, (uint)d, (uint)ldw, 0});
+    else run1d("af3_msa_v_heads", (size_t)sc * ldw * Wd, MsaVHeadsArgs{v, vh, vMask, (uint)sc, (uint)n, (uint)heads, (uint)d, (uint)ldw, 0});
+    { Gemm g{}; g.X = w; g.tx = F16; g.sx = (int64_t)n * ldw; g.W = vh; g.tw = F16; g.sw = (int64_t)ldw * sc * d; g.Y = oh; g.ty = F16;
+      g.sy = (int64_t)n * sc * d; g.rows = n; g.in = ldw; g.out = sc * d; g.batch = heads; g.accFloat = true; g.label = "msa average"; gemm(g); }
+    linH(xn, pre + ".gatingQuery", gate, r, Cm, Wd);
+    if (d % 8 == 0) run1d("af3_msa_from_heads8", r * Wd / 8, MsaFromHeadsArgs{oh, gate, gated, (uint)sc, (uint)n, (uint)heads, (uint)d});
+    else run1d("af3_msa_from_heads", r * Wd, MsaFromHeadsArgs{oh, gate, gated, (uint)sc, (uint)n, (uint)heads, (uint)d});
+    lin(gated, pre + ".outputProjection", m, r, Wd, Cm, 1.f);
+  }
+}
 // chai-1's GROUPED outer product: L, R = LN(m) Wl, Wr reshaped [S][n][G][K], masked; P[i,j,g,k,l] = sum_s L[s,i,g,k]
 // R[s,j,g,l] - NOT divided by any count; P = LN(P; eps 0.1) over its G K K; pair += P Wout + b. float32 throughout: the
 // sum grows with the alignment's depth before the norm
@@ -541,11 +610,17 @@ static void groupedOuterProduct(Trunk& t, const std::string& pre) {
   int n = t.n, S = t.S, Cm = t.Cm, C = t.C;
   int O = metaI(pre + ".outerChannels"), G = metaI(pre + ".groups"), K = O / G, per = G * K * K;
   size_t rows = (size_t)S * n;
-  float* lnM = scratch<float>("gopm.ln", rows * Cm);
-  ln(t.msa, lnM, rows, Cm, pre + ".layerNormInputScale", pre + ".layerNormInputOffset");
   float* L = scratch<float>("gopm.left", rows * O); float* R = scratch<float>("gopm.right", rows * O);
-  linF(lnM, pre + ".leftProjection", L, rows, Cm, O);
-  linF(lnM, pre + ".rightProjection", R, rows, Cm, O);
+  {   // (a deep read: its LayerNorm a block of rows at a time - L and R stay whole, the group-major copy reads them all)
+    const size_t br = t.msaBlocked ? (size_t)t.msaBlockRows * n : rows;
+    float* lnM = scratch<float>("gopm.ln", std::min(rows, br) * Cm);
+    for (size_t r0 = 0; r0 < rows; r0 += br) {
+      const size_t r = std::min(br, rows - r0);
+      ln(t.msa + r0 * Cm, lnM, r, Cm, pre + ".layerNormInputScale", pre + ".layerNormInputOffset");
+      linF(lnM, pre + ".leftProjection", L + r0 * O, r, Cm, O);
+      linF(lnM, pre + ".rightProjection", R + r0 * O, r, Cm, O);
+    }
+  }
   float* Lg = scratch<float>("gopm.lg", rows * O); float* Rg = scratch<float>("gopm.rg", rows * O);
   if (G == 8 && K == 8 && (rows + 31) / 32 <= 65535) {
     run("af3_group_major8_tiled", Grid{(uint32_t)((rows + 31) / 32), 2, 1}, 256,
@@ -575,12 +650,25 @@ static void msaBlock(Trunk& t, int k, int msaBlocks) {
     // chai-1: z += grouped OPM(m); m += attention(m, z) + transition(m), both off the same m; then the pair track in two
     // parallel stages
     groupedOuterProduct(t, B + ".outerProductMean");
-    msaAttention(t, B + ".msaAttention1", B + ".msaTransition", "__xhat__", "", false, k == 0);
+    if (t.msaBlocked) msaAttentionBlocked(t, B + ".msaAttention1", B + ".msaTransition", "__xhat__", k == 0);
+    else msaAttention(t, B + ".msaAttention1", B + ".msaTransition", "__xhat__", "", false, k == 0);
     parallelPairUpdates(t.pair, t.masks, t.n, t.C, B, "oit", true);
     parallelPairUpdates(t.pair, t.masks, t.n, t.C, B, "rc", false);
     return;
   }
   bool updateFirst = flag("trunk.dialect.msaUpdateBeforeOuterProduct");     // (OpenDDE, boltz2)
+  if (t.msaBlocked) {
+    // (a deep read: the same modules, a block of rows at a time, and no MSA-sized norm emitted across them; the pair-side
+    // emissions as ever)
+    if (!updateFirst) outerProductMean(t, B + ".outerProductMean", B + ".msaAttention1.pairNorm",
+                                       B + ".triangleMultiplicationOutgoing.leftNormInput", "", k == 0);
+    msaAttentionBlocked(t, B + ".msaAttention1", "", !updateFirst ? B + ".triangleMultiplicationOutgoing.leftNormInput" : "", k == 0);
+    transition(t.msa, (size_t)t.S * t.n, t.Cm, B + ".msaTransition", "", "", "msatr.");
+    if (updateFirst) outerProductMean(t, B + ".outerProductMean", B + ".triangleMultiplicationOutgoing.leftNormInput", "", "", k == 0);
+    pairUpdates(t.pair, t.masks, t.n, t.C, B,
+                (k + 1 < msaBlocks && updateFirst) ? "trunk.msaBlocks." + num(k + 1) + ".msaAttention1.pairNorm" : "");
+    return;
+  }
   if (!updateFirst)
     outerProductMean(t, B + ".outerProductMean", B + ".msaAttention1.pairNorm",
                      B + ".triangleMultiplicationOutgoing.leftNormInput", B + ".msaAttention1.actNorm", k == 0);

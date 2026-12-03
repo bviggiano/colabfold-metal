@@ -124,6 +124,10 @@ struct Trunk {
   // protenix's (msaNativeSample, cuda/af3's trunk.cuh): a row COUNT from [1, P] each pass - S changes, the buffers hold
   // Smax - and its MC dropout on the recycled pair's projection (mcOn: decided once a seed by the fold)
   int Smax = 0; bool native = false, mcOn = false; uint32_t mcThreshold = 0; float mcScale = 1.f;
+  // a DEEP read (Smax past 1,024 rows: protenix's count, chai-1's whole alignment) runs its MSA modules a block of rows
+  // at a time and emits no MSA-sized norm across modules (trunk.mm msaBlock) - decided by the shape alone, never by what is
+  // free, so a served fold takes the cold fold's path (cuda/'s twin: colabfold-cuda cd5a37e, 7b2ecd5, 45954bd)
+  bool msaBlocked = false; int msaBlockRows = 0;
 };
 // --msa-draw=pass|once|prefix: which rows a trunk pass reads (shared/af3/msa-draw.js); "pass" is AF3's
 extern std::string MSA_DRAW;
