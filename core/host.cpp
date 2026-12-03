@@ -44,6 +44,7 @@ void bestRotation(const std::vector<double>& moving, const std::vector<double>& 
                   2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z};
   for (int k = 0; k < 9; ++k) R[k] = R0[k];
 }
+std::string SERVE_DONE_PATH;
 void serveJobs(const char* port, const std::string& dir,
                const std::function<int(const std::string&, const std::vector<std::string>&)>& fold) {
   printf("%s: serving %s\n", port, dir.c_str()); fflush(stdout);
@@ -72,7 +73,9 @@ void serveJobs(const char* port, const std::string& dir,
     fflush(stdout); fflush(stderr);
     int saved = dup(1), savedErr = dup(2), log = open((base + ".log").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     dup2(log, 1); dup2(log, 2); close(log);
+    SERVE_DONE_PATH = base + ".done";
     int code = fold(input, flags);
+    SERVE_DONE_PATH.clear();
     fflush(stdout); fflush(stderr); dup2(saved, 1); dup2(savedErr, 2); close(saved); close(savedErr);
     FILE* df = fopen((base + ".done.tmp").c_str(), "w"); fprintf(df, "%d\n", code); fclose(df);
     rename((base + ".done.tmp").c_str(), (base + ".done").c_str());

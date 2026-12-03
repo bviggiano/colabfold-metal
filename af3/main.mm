@@ -148,9 +148,17 @@ int foldInput(const std::string& dir, Options o) {
   {   // the fit check (core.h foldFits): what is held now - the weights and the input - and the trunk's f32 pair and MSA,
       // times factors measured at 522 and 1044 tokens (metal/README.md)
     double pair = (double)n * n * metaI("trunk.embedder.pairChannels") * 4;
-    double msa = (double)std::min({(int)M.meta("batch.sequences"), o.msaCap,
-                                   M.has("batch.numMsa") ? (int)M.meta("batch.numMsa") : o.msaCap})
-                 * n * metaI("trunk.embedder.msaChannels") * 4;
+    // 🔴 THE ROWS THE TRUNK READS, by makeTrunk's own rules (trunk.mm): the fit check counted at most 1,024 (msaCap), where
+    // protenix's count reads up to the whole pool and chai-1 up to 16,384 - a deep alignment then passed the check and
+    // ran past the working set (cuda/'s twin ran out of memory on Mol-1, 1,456 tokens x 16,383 rows: colabfold-cuda cd5a37e)
+    const int pool = (int)M.meta("batch.sequences");
+    int rows = std::min({pool, o.msaCap, M.has("batch.numMsa") ? (int)M.meta("batch.numMsa") : o.msaCap});
+    if (flag("trunk.dialect.chaiMsaFeatures") && M.has("batch.numMsa")) {
+      const int asked = (int)M.meta("batch.numMsa");
+      rows = std::min(pool, asked < 1024 ? asked : 16384);
+    }
+    if (flag("trunk.dialect.msaNativeSample") && M.has("batch.numMsa") && MSA_DRAW != "prefix") rows = pool;
+    double msa = (double)rows * n * metaI("trunk.embedder.msaChannels") * 4;
     double peak = (double)allocated() + AF3_PAIR_FACTOR * pair + AF3_MSA_FACTOR * msa;
     // OpenDDE folds past its trunk on its structural tokens, and that is its peak - the refiner and then the confidence
     // head on the structural f32 pair, with the trunk's given back - so it is asked too, before the trunk runs (cuda/af3's

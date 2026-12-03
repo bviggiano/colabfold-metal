@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include "core.h"
+#include "host.h"
 #include "model.h"
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -33,8 +34,15 @@ void die(const char* fmt, ...) {
   vfprintf(stderr, fmt, ap);
   fprintf(stderr, "\n");
   va_end(ap);
-  fflush(stderr);
-  std::exit(1);
+  fflush(stdout); fflush(stderr);
+  // 🔴 _exit, and a served job's .done written first: exit() runs the static destructors and the runtime's teardown while
+  // other threads (a weight upload, the frame writer) still run, and can hang there - cuda/'s lfExit (colabfold-cuda
+  // 354b8e6: a Mol-1 server that ran out of memory neither exited nor answered for two hours)
+  if (!SERVE_DONE_PATH.empty()) {
+    const std::string tmp = SERVE_DONE_PATH + ".tmp";
+    if (FILE* f = fopen(tmp.c_str(), "w")) { fprintf(f, "1\n"); fclose(f); rename(tmp.c_str(), SERVE_DONE_PATH.c_str()); }
+  }
+  _exit(1);
 }
 
 // MTLGPUFamilyApple10 and MTLLanguageVersion4_0, by value: only the macOS 26 SDK names them, and the wheel (and an M1/M2
