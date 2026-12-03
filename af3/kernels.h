@@ -36,7 +36,9 @@ struct AddTableArgs { DP(float) out; CP(float) index; CP(float) table; u64 rows,
 struct BondEmbedArgs { DP(float) pair; CP(float) bonds; CP(float) w; CP(float) orders; CP(float) table; CP(float) unspecified;
                        u64 pairs; uint C, pad; };
 // (dnMsa, isDna: boltz2's DN row, added where a DNA column reads class 30 - null without it)
+// (pairedCell: each cell's msa_paired where the input carries it - column 34 per cell, overriding pairedQuery)
 struct MsaEmbedArgs { CP(int) rows; CP(float) del; CP(float) W; CP(float) fromTarget; DP(float) msa; CP(float) dnMsa; CP(int) isDna;
+                     CP(int) pairedCell;
                       u64 count; uint n, C, width, pairedQuery; };
 // the template stack's inputs
 struct OnehotArgs { CP(int) idx; DP(float) out; uint n, classes; };

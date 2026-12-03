@@ -100,6 +100,18 @@ rows, and so a deep job passed the check and then paged or crashed.
 7. **A served job that fails ends.** Make a job fail inside a served fold, for example a deep job beyond the Mac's
    working set. Its `.done` should read `1` with the reason in its `.log`, and the server should exit rather than hang.
 
+## Also to check: per-cell species-pairing flags (colabfold-cuda `1a59aba`, mirrored here unbuilt)
+
+`cpp/` now builds Boltz-2's, IntelliFold-2's and RoseTTAFold3's MSAs the way their own code does
+(`cpp/featurise/boltz_pool.h`, `rf3_pool.h`), and a Boltz-2 job marks each paired MSA cell with bit 17 of
+`batch.msaPacked` (meta `batch.msaPairedBits`). On Metal, `Trunk::msaPairedRows` carries it through
+`fillMsaRows`, and `af3_msa_embed` adds column 34 per cell. Without the meta, nothing changes.
+1. Build. The likely compile errors are in `MsaEmbedArgs` (new field `pairedCell`, after `isDna`) and the extra
+   argument to `unpackMsaRow` / `unpackSlotRow`.
+2. `af3/gate.py` must hold its baselines. Its cases are single-chain, so the flag is never set.
+3. A Boltz-2 complex with a paired search, such as barnase-barstar with `--network`, against colabfold-cuda's fold
+   of the same job. They should agree within the backends' usual tolerance.
+
 ## Log
 
 (the Mac agent: what was built, measured and fixed, dated)

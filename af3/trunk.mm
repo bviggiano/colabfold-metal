@@ -79,6 +79,7 @@ Trunk makeTrunk(const float* targetFeat, int msaCap) {
   // from drawMsa where the rows are drawn
   size_t rows = (size_t)t.S * t.n;
   t.msaRows = allocT<int>(rows); t.deletion = allocT<float>(rows); t.msaMask = allocT<float>(rows);
+  if (M.meta("batch.msaPairedBits", 0) > 0) t.msaPairedRows = allocT<int>(rows);
   t.masks = {t.pairMask, t.seqMask, ones};
   std::vector<int> first(t.S);
   for (int k = 0; k < t.S; ++k) first[k] = k;
@@ -93,14 +94,18 @@ void fillMsaRows(Trunk& t, const std::vector<int>& chosen, const std::vector<int
   else { pool.codes = M.hostI("batch.msa"); pool.deletion = M.hostF("batch.deletionMatrix"); pool.mask = M.hostF("batch.msaMask"); }
   t.S = (int)chosen.size();          // (protenix's count changes pass to pass; every other draw is S rows)
   const size_t n = (size_t)t.n, rows = (size_t)t.S * n;
-  std::vector<int> codes(rows); std::vector<float> del(rows), mask(rows);
+  std::vector<int> codes(rows), paired(t.msaPairedRows ? rows : 0); std::vector<float> del(rows), mask(rows);
+  int* pd = t.msaPairedRows ? paired.data() : nullptr;
   std::vector<int> tc(slotSrc ? n : 0); std::vector<float> td(tc.size()), tm(tc.size());
   for (int k = 0; k < t.S; ++k) {
     if (slotSrc) lf::unpackSlotRow(pool, chosen[k], slotSrc->data() + (size_t)k * t.slotChains, t.slotChain, t.slotChains, n,
-                                   codes.data() + k * n, del.data() + k * n, mask.data() + k * n, tc.data(), td.data(), tm.data());
-    else lf::unpackMsaRow(pool, (size_t)chosen[k], n, codes.data() + k * n, del.data() + k * n, mask.data() + k * n);
+                                   codes.data() + k * n, del.data() + k * n, mask.data() + k * n, tc.data(), td.data(), tm.data(),
+                                   pd ? pd + k * n : nullptr);
+    else lf::unpackMsaRow(pool, (size_t)chosen[k], n, codes.data() + k * n, del.data() + k * n, mask.data() + k * n,
+                          pd ? pd + k * n : nullptr);
   }
   upload(t.msaRows, codes.data(), rows * 4); upload(t.deletion, del.data(), rows * 4); upload(t.msaMask, mask.data(), rows * 4);
+  if (pd) upload(t.msaPairedRows, pd, rows * 4);
   t.queryDrawn = chosen[0] == 0;
 }
 void drawMsa(Trunk& t) {
@@ -117,7 +122,7 @@ void drawMsa(Trunk& t) {
 void freeTrunk(Trunk& t) {
   for (const void* p : {(const void*)t.pair, (const void*)t.single, (const void*)t.msa, (const void*)t.targetFeat, (const void*)t.pairMask,
                         (const void*)t.seqMask, (const void*)t.msaMask, (const void*)t.prevSingle,
-                        (const void*)t.msaRows, (const void*)t.deletion})
+                        (const void*)t.msaRows, (const void*)t.deletion, (const void*)t.msaPairedRows})
     if (p) release(p);
   t = Trunk{};
 }
@@ -338,7 +343,7 @@ static void embed(Trunk& t) {
     run1d("af3_msa_embed", (t.Cm & 3) ? rows * t.Cm : rows * (t.Cm >> 2),
           MsaEmbedArgs{t.msaRows, t.deletion, W(E + "msaActivations"), fromTarget, t.msa,
                        hasW(E + "boltz2DnMsa") ? W(E + "boltz2DnMsa") : nullptr,
-                       M.has("batch.isDna") ? M.i("batch.isDna") : nullptr, rows, (uint)n,
+                       M.has("batch.isDna") ? M.i("batch.isDna") : nullptr, t.msaPairedRows, rows, (uint)n,
                        (uint)t.Cm, (uint)msaWidth,
                        (flag("trunk.dialect.msaPairedQueryRow")
                          || (flag("trunk.dialect.msaPairedQueryRowAligned") && t.S > 1)) && t.queryDrawn ? 1u : 0u});

@@ -271,6 +271,7 @@ int foldInput(const std::string& dir, Options o) {
   std::vector<float> contact = contactProbabilities(t);
   for (float** p : {&t.msa, &t.prevSingle, &t.msaMask, &t.deletion}) if (*p) { release(*p); *p = nullptr; }
   if (t.msaRows) { release(t.msaRows); t.msaRows = nullptr; }
+  if (t.msaPairedRows) { release(t.msaPairedRows); t.msaPairedRows = nullptr; }
   mt::sync();
   trunkMs += ms(g0);
   // OpenDDE: the expander and refiner, then the diffusion and its confidence head on the structural tokens (the

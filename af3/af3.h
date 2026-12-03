@@ -113,6 +113,9 @@ struct Trunk {
   int n, S, C, Cs, Cm, F;                 // tokens, MSA rows, pair, single, msa channels, target_feat width
   float *pair, *single, *msa, *targetFeat, *pairMask, *seqMask, *msaMask, *deletion;
   int* msaRows;
+  // Boltz-2's msa_paired a cell (batch.msaPairedBits: bit 17 of each pool cell, boltz_pool.h), widened with the rows a
+  // pass reads - a slot-filled chain's cells 0; null where the input has none
+  int* msaPairedRows = nullptr;
   float* prevSingle;                      // (the pair recycles in place)
   bool pairHalfExact = false;             // the last pass's pair came out of the half stack: exact in half
   Masks masks;

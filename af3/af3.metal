@@ -224,7 +224,7 @@ kernel void af3_msa_embed(LF_ARGS(MsaEmbedArgs)) {
     float4 v = code >= 0 && code < 32 ? W4[code * C4 + c4] : float4(0.f);
     v += clamp(d, 0.f, 1.f) * W4[32 * C4 + c4];
     v += atan(d / 3.f) * (2.f / M_PI_F) * W4[33 * C4 + c4];
-    if (a.width > 34 && a.pairedQuery && row < a.n) v += W4[34 * C4 + c4];
+    if (a.width > 34 && (a.pairedCell ? a.pairedCell[row] != 0 : a.pairedQuery && row < a.n)) v += W4[34 * C4 + c4];
     if (a.dnMsa && a.isDna && code == 30 && a.isDna[token] != 0) v += ((device const float4*)a.dnMsa)[c4];      // boltz2's DN row
     ((device float4*)a.msa)[t] = v + ((device const float4*)a.fromTarget)[token * C4 + c4];
     return;
@@ -235,7 +235,7 @@ kernel void af3_msa_embed(LF_ARGS(MsaEmbedArgs)) {
   float v = code >= 0 && code < 32 ? a.W[code * a.C + c] : 0.f;
   v += clamp(d, 0.f, 1.f) * a.W[32 * a.C + c];
   v += atan(d / 3.f) * (2.f / M_PI_F) * a.W[33 * a.C + c];
-  if (a.width > 34 && a.pairedQuery && row < a.n) v += a.W[34 * a.C + c];
+  if (a.width > 34 && (a.pairedCell ? a.pairedCell[row] != 0 : a.pairedQuery && row < a.n)) v += a.W[34 * a.C + c];
   if (a.dnMsa && a.isDna && code == 30 && a.isDna[token] != 0) v += a.dnMsa[c];      // boltz2's DN row
   a.msa[t] = v + a.fromTarget[token * a.C + c];
 }
