@@ -9,6 +9,9 @@
 # kernels and the port's are embedded as one string, the GEMM's as another.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# cpp/ is the submodule sokrypton/colabfold-cpp: a clone without --recursive (or a tarball made without
+# git ls-files --recurse-submodules) has it empty
+[ -f "$here/cpp/featurise/featurise.cpp" ] || { echo "cpp/ is empty: run  git submodule update --init  (it is sokrypton/colabfold-cpp)" >&2; exit 1; }
 ports=("$@"); [ ${#ports[@]} -gt 0 ] || ports=(ef2)
 opt="${LOCALFOLD_METAL_OPT:--O2}"
 flags=(-std=c++17 -fobjc-arc -Wall -Wno-unused-function -Wno-deprecated-declarations -Wno-unused-result)

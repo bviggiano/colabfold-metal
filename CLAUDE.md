@@ -13,10 +13,12 @@ colabfold-cuda's: no environment variables, every setting a flag).
 - **One binary a model, at the top:** `bash build.sh featurise af3 af2 ef2 ...` writes `./cf-af3`, `./cf-af2`,
   `./cf-ef2`, `./cf-bioemu2`, `./cf-rfd4p`, `./cf-bench`, `./cf-selftest`. A folder holds a port's source.
 - **No JavaScript; Python only for gates and tools.** The JavaScript a port is compared against is LocalFold's.
-- **`cpp/` is sokrypton/colabfold-cpp (public), a git subtree here and in colabfold-cuda** (the featurisers, the weight
-  fetcher, the host headers this port includes) - one copy since 2026-12-04. After a change lands in colabfold-cpp,
-  `dev/check_cpp.sh pull`; after editing `cpp/` here, commit and `dev/check_cpp.sh push`. `dev/check_cpp.sh` alone fails
-  when `cpp/` is not colabfold-cpp's main - run it before pushing.
+- **`cpp/` is sokrypton/colabfold-cpp (public), a git SUBMODULE here and in colabfold-cuda** - the featurisers, the
+  weight fetcher, the host headers; one copy (a subtree on 2026-12-04, a submodule since). Clone with `--recursive`, or
+  `git submodule update --init`; `build.sh` refuses an empty `cpp/`. To change it: commit INSIDE `cpp/` (a branch, not
+  the detached HEAD), `dev/check_cpp.sh push`, commit the pin here, then `dev/check_cpp.sh pull` and commit the pin in
+  colabfold-cuda. `dev/check_cpp.sh` alone fails unless `cpp/` is checked out at the pinned commit, clean, and that commit is
+  colabfold-cpp's main - run it before pushing. A Colab tarball is `git ls-files --recurse-submodules | tar -cf - -T -`.
 - **Still shared with colabfold-cuda by hand, at the same paths:** `af2/gate.py` (its header differs here), `ef2/gate.py`,
   `rfd4p/gate.py`, `af3/score.py`, `af3/bonds.py`, `served.py` and `gate_baseline.py`. A change to any of them is made in
   both repositories (`diff` them before committing).
