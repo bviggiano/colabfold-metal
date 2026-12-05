@@ -277,8 +277,10 @@ int foldMain(int argc, char** argv) {
   };
   if (std::string base = blobIn(foldBundle); base.empty()) M.loadBundle(foldBundle, "f", asHalf, nullptr, isSwiglu);
   else {
-    const std::vector<std::string>* walk = base == "esmfold2" ? &walk_esmfold2() : base == "esmfold2_fast" ? &walk_esmfold2_fast() : nullptr;
-    if (!walk) die("%s: no weight walk for %s (esmfold2, esmfold2_fast)", foldBundle.c_str(), base.c_str());
+    // (ESMFold2.1's blobs are 2.0's records with a retrained confidence head, so they read through 2.0's walks)
+    const std::vector<std::string>* walk = base == "esmfold2" || base == "esmfold2_1" ? &walk_esmfold2()
+                                         : base == "esmfold2_fast" || base == "esmfold2_1_fast" ? &walk_esmfold2_fast() : nullptr;
+    if (!walk) die("%s: no weight walk for %s (esmfold2, esmfold2_fast, esmfold2_1, esmfold2_1_fast)", foldBundle.c_str(), base.c_str());
     M.loadBundleWalk(foldBundle, *walk, "", asHalf);
   }
   prepareTrunkWeights();

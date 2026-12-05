@@ -53,7 +53,8 @@ The kernels are Metal source compiled when a binary first runs. The ones a run u
 
 ESMFold2 folds from the sequence alone, on the website's ESM-C 600M model by default. `./cf-ef2 --help` lists the
 others: its 300M sibling (`--model=ef2-fast-300m`), and biohub's released ESMFold2-Fast and ESMFold2 on ESM-C 6B
-(`--model=ef2-fast`, `--model=ef2`), which are much larger downloads and also read an alignment (`--a3m=`).
+(`--model=ef2-fast`, `--model=ef2`), which are much larger downloads and also read an alignment (`--a3m=`), and their
+2.1 releases with a retrained confidence head (`--model=ef2.1-fast`, `--model=ef2.1`).
 
 The binaries take the same flags as colabfold-cuda's (`--help` lists them) and write the same files: the structure,
 and AlphaFold 3's confidence files (pLDDT, PAE, PDE, pTM and ipTM, and the ranking score). Many AF3 folds: `./cf-af3 --batch=<file>`
