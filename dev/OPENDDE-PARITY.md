@@ -14,7 +14,14 @@ diffusion blocks** (`extra_attn_bias`; af3-any-model's `extra_pair_bias`). On CU
 multiplied by log2(e) like the logits it joins. Without it the denoiser's last-steps correction is **17% off**
 genuine's; with it **0.27%**.
 
-## 2. OpenDDE reads 1,280 MSA rows a pass (needed)
+## 2. The trunk's MSA rows a pass from the dialect's msaDepth (needed - OpenDDE, Boltz-2, IntelliFold-2)
+
+Update (colabfold-cpp 19a41a1): Boltz-2 reads every row up to 8,192 and IntelliFold-2 up to 16,384 (genuine `boltz
+predict` does not subsample; IntelliFold-2 has no subsampling at inference), so msaDepth is 8192 / 16384 for them too
+and the same cap below covers all three. And AlphaFold 3, RoseTTAFold3 and OpenBind-0 now turn and move every
+reference conformer in the shared featuriser (translateConformers 2) - nothing for metal/af3 to do there.
+
+### OpenDDE reads 1,280 MSA rows a pass
 
 Its `msa_depth` is 1,280 (`opendde/config/data.py`), not AF3's 1,024. The dialect now carries `msaDepth` (1280 for
 opendde only) and the featuriser writes `batch.numMsa` 1280. `af3/main.mm` caps with `min(pool, o.msaCap, numMsa)`
