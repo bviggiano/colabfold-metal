@@ -221,6 +221,7 @@ struct SamplerOptions {
 // the server)
 bool samplerFlag(const char* f, SamplerOptions& o, bool* bad = nullptr);
 extern SamplerOptions SAMPLER;
+extern const float* DIFF_EXTRA_BIAS;      // OpenDDE's structural attention bias [n][n], read by every diffusion transformer block
 void prepareDiffusion(const float* trunkSingle, const float* trunkPair, const float* targetFeat, const Masks& masks, int n);
 // every sample's final positions [ns][atoms][3]; onStep(the denoised positions on the device, step, steps)
 std::vector<float> sample(int steps, const std::vector<uint64_t>& seeds, const std::vector<float>& mask,

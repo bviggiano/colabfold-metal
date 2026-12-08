@@ -114,4 +114,59 @@ rows, and so a deep job passed the check and then paged or crashed.
 
 ## Log
 
-(the Mac agent: what was built, measured and fixed, dated)
+### 2026-12-08, M2 (16 GB), at a8a2a2a plus the changes below
+
+**Build (step 1).** `bash build.sh featurise af3` compiled with no fixes.
+
+**Gates (step 2).** `af3/gate.py`: every case holds the M2's baseline except `opendde-6mrr` and `openbind0-6mrr`,
+which moved for reasons outside this note (OpenDDE's confidence head on the residues, the shared featuriser's conformer
+conventions) and were re-recorded. `af2/gate.py` passes, served arm included. `ef2/gate.py`: four cases moved with the
+shared featuriser, as colabfold-cuda's own baseline did (6MRR 1.42 -> 1.58 A there, 1.36 -> 1.63 A here), re-recorded;
+its served arm passes. The `af3` model's cases were NOT run: `model-af3-int5/` is not in this checkout.
+
+**The blocked path on 5CAJ chain A, 7,907 rows (step 3).** `--af3-defaults --seeds=101 --samples=1`:
+
+| Model | rows | pLDDT | pTM | CA RMSD | A100 (pLDDT / pTM / RMSD) |
+|---|---:|---:|---:|---:|---|
+| protenix2 | 7,842 | 94.92 | 0.9623 | 1.819 A | 94.99 / 0.9625 / 2.158 |
+| mol1 | 7,842 | 92.37 | 0.9566 | 2.120 A | 92.75 / 0.9566 / 2.099 |
+| chai1 | 7,841 | 94.08 | 0.9582 | 2.340 A | 94.20 / 0.9581 / 2.310 |
+| boltz2 | 7,721 | 95.27 | 0.9533 | 2.046 A | - |
+
+Boltz-2 takes this path too since its dialect's `msaDepth` (16,384) became the cap (dev/OPENDDE-PARITY.md).
+
+**Fixed: the MSA transition was not blocked.** `msaBlock` ran `transition` over the whole MSA, and its 4x-wide half
+intermediate (`msatr.g`) was the fold's peak. It now runs a block of rows at a time (`af3/trunk.mm`). The PDB is
+byte-identical and the time unchanged:
+
+| Model | peak before | peak after |
+|---|---:|---:|
+| mol1 | 8.01 GB | 4.70 GB |
+| protenix2 | 5.65 GB | 3.44 GB |
+| boltz2 | 4.33 GB | 3.20 GB |
+
+Chai-1's parallel transition was already per block (4.66 GB).
+
+**The fit check (step 4).** The counted factor read low even after that: the blocks' scratch does not grow with the
+alignment (a block is ~64M elements whatever the rows). Over `allocated + 5.1 pair + (1 + O/Cm) msa` (chai-1:
+`1 + 4 O/Cm`) the folds peaked 0.95 GB (protenix2), 1.24 (mol1), 1.32 (boltz2) and 1.14 (chai1) higher. The check now
+adds a constant `AF3_MSA_BLOCK_BYTES` (eleven half buffers of a block, 1.375 GiB) in place of `0.3 msa`. Protenix-2's
+estimate is 4.08 GB against its 3.44 GB peak. Measured at ONE token count (255); a deeper, longer case (9oeg, 1,456
+tokens x 16,383 rows) does not fit this 16 GB Mac and was not tried.
+
+**Speed (step 5).** `msaBlocked` forced off by a local edit, against on:
+
+| Model | whole: time / peak | blocked: time / peak | structures apart |
+|---|---|---|---:|
+| protenix2 | 145.3 s / 8.65 GB | 146.6 s / 3.44 GB | 0.000 A |
+| boltz2 | 131.9 s / 9.53 GB | 108.1 s / 3.20 GB | 0.003 A |
+
+Blocking costs nothing here, so the shape-only rule stays.
+
+**Served (steps 6 and 7).** A protenix2 server folded a 232-residue job and then step 3's job: the PDB is the cold
+fold's, byte for byte. A job naming a missing input wrote `.done` = 1 with the reason in its `.log`, and the server
+exited.
+
+**Not done.** The per-cell pairing flags' step 3 (a Boltz-2 complex with a paired search against colabfold-cuda's fold
+of the same job): no CUDA numbers for it here. Steps 1 and 2 of that section pass with the rest.
+

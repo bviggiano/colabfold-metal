@@ -81,7 +81,7 @@ struct Options {
   std::string out = "fold.pdb", seedsArg, frames;
   double recycleTolerance = 0;
   int steps = 200, recycles = 3, samples = 1, msaCap = 1024;
-  uint64_t seed = 42; bool seedGiven = false;
+  uint64_t seed = 42; bool seedGiven = false, msaGiven = false;
 };
 
 // OpenDDE's head on the RESIDUES, as native OpenDDE v1 runs it (pair_output_space "residue": select_pair_output_branch
@@ -139,12 +139,16 @@ ConfidenceOut structuralConfidence(Structural& st, const float* coords, std::vec
 // (5.27 where they ran float, the control arm since removed). (Below ~600 tokens the fold's fixed costs dominate and the
 // estimate reads up to 5% under; it is the long folds it decides.)
 static const double AF3_MSA_FACTOR = 3.2, AF3_PAIR_FACTOR = 5.1;
+static const double AF3_MSA_BLOCK_BYTES = 11.0 * ((size_t)64 << 20) * 2;      // (a deep read's block scratch: foldInput)
 static const double OPENDDE_STRUCTURAL_FACTOR = 6;    // (OpenDDE: per byte of the structural f32 pair - foldInput)
 int foldInput(const std::string& dir, Options o) {
   double t0 = now();
   M.loadInput(dir);
   setOutputInput(dir);
   int n = (int)M.meta("batch.tokens"), dense = metaI("batch.dense");
+  // a family's own rows a pass where its dialect says (msaDepth: OpenDDE 1,280, Boltz-2 16,384), else AF3's 1,024 -
+  // o is this input's own copy, and a --msa= given wins (cuda/af3's af3.cu)
+  if (!o.msaGiven && M.has("trunk.dialect.msaDepth")) o.msaCap = (int)M.meta("trunk.dialect.msaDepth");
   {   // the fit check (core.h foldFits): what is held now - the weights and the input - and the trunk's f32 pair and MSA,
       // times factors measured at 522 and 1044 tokens (metal/README.md)
     double pair = (double)n * n * metaI("trunk.embedder.pairChannels") * 4;
@@ -161,13 +165,18 @@ int foldInput(const std::string& dir, Options o) {
     double msa = (double)rows * n * metaI("trunk.embedder.msaChannels") * 4;
     // (a deep read runs its MSA modules a block of rows at a time - trunk.mm msaBlocked, at the trunk's own rule - and holds
     // whole only the MSA (1 per byte of it) and the outer product's L and R: half, O/Cm - chai-1's grouped one, its L, R
-    // and their group-major copies in float, 4 O/Cm - with 0.3 for the blocks. Counted, not measured: metal/README.md)
-    double msaFactor = AF3_MSA_FACTOR;
+    // and their group-major copies in float, 4 O/Cm. The blocks' own scratch does not grow with the alignment: a block
+    // is ~64M elements whatever the rows (trunk.mm msaBlockRows), about eleven half buffers of it live at once.
+    // MEASURED on the M2 (2026-12-08, 5CAJ chain A, 255 tokens x 7,721-7,842 rows, the MSA transition blocked too):
+    // what the fold peaked at over allocated + the pair's + these whole terms was 0.95 GB protenix2, 1.24 mol1,
+    // 1.32 boltz2, 1.14 chai1 - the constant below covers each. One token count: dev/DEEP-MSA.md)
+    double msaFactor = AF3_MSA_FACTOR, blocks = 0;
     if (rows > 1024) {
       const double O = M.meta("trunk.msaBlocks.0.outerProductMean.outerChannels", 32), Cm = metaI("trunk.embedder.msaChannels");
-      msaFactor = 1.3 + (flag("trunk.dialect.groupedOuterProduct") ? 4 * O / Cm : O / Cm);
+      msaFactor = 1.0 + (flag("trunk.dialect.groupedOuterProduct") ? 4 * O / Cm : O / Cm);
+      blocks = AF3_MSA_BLOCK_BYTES;
     }
-    double peak = (double)allocated() + AF3_PAIR_FACTOR * pair + msaFactor * msa;
+    double peak = (double)allocated() + AF3_PAIR_FACTOR * pair + msaFactor * msa + blocks;
     // OpenDDE folds past its trunk on its structural tokens, and that is its peak - the refiner and then the confidence
     // head on the structural f32 pair, with the trunk's given back - so it is asked too, before the trunk runs (cuda/af3's
     // a71ca0eb). Measured on the M2 at 8 copies of 6MRR (544 residues, 1,040 structural tokens): the trunk's estimate
@@ -281,6 +290,7 @@ int foldInput(const std::string& dir, Options o) {
   if (structural) { st = expandStructural(t); M.swapPrefix("batch.", "sbatch."); nD = st.n; }
   // the diffusion: every (seed, sample) through the denoiser together, up to ten a batch
   double d0 = now();
+  DIFF_EXTRA_BIAS = structural ? st.bias : nullptr;
   if (structural) prepareDiffusion(st.single, st.pair, st.targetFeat, st.masks, nD);
   else prepareDiffusion(t.single, t.pair, flag("trunk.dialect.chaiTokenEmbedding") ? TARGET_FEAT_STRUCTURE : t.targetFeat, t.masks, n);
   std::vector<float> mask(M.hostF("batch.predDenseAtomMask"), M.hostF("batch.predDenseAtomMask") + (size_t)nD * dense);
@@ -405,7 +415,7 @@ int foldMain(int argc, char** argv) {
     else if (!strncmp(a, "--steps=", 8)) { o.steps = atoi(a + 8); setSteps = true; }
     else if (!strncmp(a, "--recycles=", 11)) { o.recycles = atoi(a + 11); setR = true; }
     else if (!strncmp(a, "--samples=", 10)) { o.samples = atoi(a + 10); setS = true; }
-    else if (!strncmp(a, "--msa=", 6)) o.msaCap = atoi(a + 6);
+    else if (!strncmp(a, "--msa=", 6)) { o.msaCap = atoi(a + 6); o.msaGiven = true; }
     else if (!strncmp(a, "--msa-draw=", 11)) {     // which rows a pass reads: pass (AF3's), once, prefix
       MSA_DRAW = a + 11;
       if (MSA_DRAW != "slot" && MSA_DRAW != "pass" && MSA_DRAW != "once" && MSA_DRAW != "prefix")

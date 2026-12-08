@@ -668,7 +668,12 @@ static void msaBlock(Trunk& t, int k, int msaBlocks) {
     if (!updateFirst) outerProductMean(t, B + ".outerProductMean", B + ".msaAttention1.pairNorm",
                                        B + ".triangleMultiplicationOutgoing.leftNormInput", "", k == 0);
     msaAttentionBlocked(t, B + ".msaAttention1", "", !updateFirst ? B + ".triangleMultiplicationOutgoing.leftNormInput" : "", k == 0);
-    transition(t.msa, (size_t)t.S * t.n, t.Cm, B + ".msaTransition", "", "", "msatr.");
+    // (the transition a block of rows at a time too - a row's own, so the same arithmetic: whole, its 4x-wide half
+    // intermediate was the fold's peak - Mol-1 at 255 tokens x 7,842 rows 8.01 GB, 3.05 of it msatr.g)
+    for (int r0 = 0; r0 < t.S; r0 += t.msaBlockRows) {
+      const int r = std::min(t.msaBlockRows, t.S - r0);
+      transition(t.msa + (size_t)r0 * t.n * t.Cm, (size_t)r * t.n, t.Cm, B + ".msaTransition", "", "", "msatr.");
+    }
     if (updateFirst) outerProductMean(t, B + ".outerProductMean", B + ".triangleMultiplicationOutgoing.leftNormInput", "", "", k == 0);
     pairUpdates(t.pair, t.masks, t.n, t.C, B,
                 (k + 1 < msaBlocks && updateFirst) ? "trunk.msaBlocks." + num(k + 1) + ".msaAttention1.pairNorm" : "");

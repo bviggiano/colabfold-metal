@@ -1,47 +1,47 @@
 {
  "1brs-complex": {
-  "plddt": 94.45,
-  "ptm": "0.9673",
-  "rmsd": 0.911
+  "plddt": 94.49,
+  "ptm": "0.9676",
+  "rmsd": 0.967
  },
  "1qys": {
-  "plddt": 83.81,
-  "ptm": "0.8792",
-  "rmsd": 0.865
+  "plddt": 83.86,
+  "ptm": "0.8779",
+  "rmsd": 0.888
  },
  "5caj": {
-  "plddt": 90.85,
-  "ptm": "0.9446",
-  "rmsd": 2.104
+  "plddt": 90.93,
+  "ptm": "0.9442",
+  "rmsd": 2.068
  },
  "6mrr": {
-  "plddt": 77.1,
-  "ptm": "0.7360",
-  "rmsd": 1.362
+  "plddt": 77.34,
+  "ptm": "0.7368",
+  "rmsd": 1.631
  },
  "6mrr-gol-sep3": {
-  "ligand": 0.052,
-  "plddt": 80.1,
-  "ptm": "0.7881",
-  "rmsd": 1.678
+  "ligand": 0.044,
+  "plddt": 80.17,
+  "ptm": "0.7902",
+  "rmsd": 1.595
  },
  "dna-duplex": {
-  "nucleic": 0.064,
-  "plddt": 57.58,
-  "ptm": "0.1594",
+  "nucleic": 0.056,
+  "plddt": 58.04,
+  "ptm": "0.1591",
   "rmsd": null
  },
  "kras-sotorasib": {
-  "covalent": 1.52,
-  "ligand": 0.025,
+  "covalent": 1.59,
+  "ligand": 0.02,
   "plddt": 83.75,
-  "ptm": "0.9100",
+  "ptm": "0.9133",
   "rmsd": null
  },
  "rna-hairpin": {
-  "nucleic": 0.062,
-  "plddt": 60.07,
-  "ptm": "0.0622",
+  "nucleic": 0.057,
+  "plddt": 61.25,
+  "ptm": "0.0612",
   "rmsd": null
  }
 }

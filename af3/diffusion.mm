@@ -179,6 +179,7 @@ static void singleConditioningBatch(const float* levels, size_t K, float* out, s
 }
 
 // ---------------------------------------------------------------- the token transformer
+const float* DIFF_EXTRA_BIAS = nullptr;     // (OpenDDE: set by the fold before prepareDiffusion, null for every other model)
 static std::string blockName(int b) {
   return "diffusion.transformer.superBlocks." + num(b / D.perSuper) + ".blocks." + num(b % D.perSuper);
 }
@@ -240,7 +241,14 @@ static void prepareTransformer(int n) {
   float* flat = scratch<float>("dt.flat", pairs * D.perSuper * heads);
   D.bias.assign(D.nblocks, nullptr);
   for (int b = 0; b < D.nblocks; ++b) {
-    if (b % D.perSuper == 0) lin(pn, T + ".superBlocks." + num(b / D.perSuper) + ".pairLogitsProjection", flat, pairs, Cz, D.perSuper * heads);
+    if (b % D.perSuper == 0) {
+      lin(pn, T + ".superBlocks." + num(b / D.perSuper) + ".pairLogitsProjection", flat, pairs, Cz, D.perSuper * heads);
+      // OpenDDE's structural-token attention bias [i][j] (the expander's, structural.mm), added to every head's pair
+      // logits in every block, as genuine OpenDDE's DiffusionTransformer takes extra_attn_bias (cuda/af3's
+      // DIFF_EXTRA_BIAS, colabfold-cuda fa82b6e): before the layout, which scales it by log2(e) with the logits it joins
+      if (DIFF_EXTRA_BIAS)
+        run1d("af3_add_bias_heads", pairs * D.perSuper * heads, AddBiasHeadsArgs{flat, DIFF_EXTRA_BIAS, pairs, (uint)(D.perSuper * heads), 0});
+    }
     D.bias[b] = scratch<half>("dt.bias" + num(b), (size_t)heads * n * D.stride);
     run("af3_bias_layout", Grid{(uint32_t)((D.stride + 31) / 32), (uint32_t)((n + 31) / 32), (uint32_t)heads}, 256,
           BiasLayoutArgs{flat, D.bias[b], (uint)n, (uint)D.stride, (uint)heads, 0, (uint)(D.perSuper * heads), (uint)((b % D.perSuper) * heads),

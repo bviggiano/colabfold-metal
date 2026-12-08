@@ -46,3 +46,19 @@ identical draws the fp32 trunk agrees with genuine to 1e-6 through all ten passe
 
 Gate after the change: `metal/af3/gate.py --only=opendde` - 6MRR moved 0.817 -> 0.818 A on CUDA (a protein: the
 bias mostly separates ligand atoms and residue sub-tokens), so expect a small move and a re-recorded baseline.
+
+## Done on the M2 (2026-12-08)
+
+Both changes are in `af3/`, built and gated on an M2.
+
+- **1. The diffusion bias.** `DIFF_EXTRA_BIAS` (`af3/diffusion.mm`), set from the expander's `s.bias` before
+  `prepareDiffusion`. It is added to each super block's projected logits (`af3_add_bias_heads`, every head of every
+  block) before the layout, which scales it by log2(e) with the logits. `opendde-6mrr`: 1.643 -> 1.554 A, pLDDT 89.60
+  both ways, pTM 0.8736 -> 0.8739.
+- **2. msaDepth.** `foldInput` takes `trunk.dialect.msaDepth` as the cap where the input has it, unless `--msa=` was
+  given. Boltz-2's two gate cases are unchanged; a deep Boltz-2 read takes the row-blocked path (dev/DEEP-MSA.md's log).
+
+`opendde-6mrr`'s M2 baseline is re-recorded at 1.554 A / 89.60 / 0.8739. Its pLDDT and pTM moved from 91.82 / 0.7784
+with the residue confidence head (6ac1af9), which had not been run on a Mac; colabfold-cuda's own baseline now reads
+89.58 / 0.8727. `cuda/af3/gate-baseline.json` here still holds the old 91.86, so the gate's A100 column is stale for
+that row. Not compared against genuine OpenDDE on a ligand target (30zr) here.
