@@ -80,6 +80,11 @@
   "ptm": "0.7786",
   "rmsd": 0.821
  },
+ "opendde_v2-6mrr": {
+  "plddt": 86.87,
+  "ptm": "0.8316",
+  "rmsd": 1.869
+ },
  "protenix2-6mrr": {
   "plddt": 87.61,
   "ptm": "0.8813",
