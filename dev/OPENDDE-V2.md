@@ -77,4 +77,36 @@ A fold does not reproduce to the digit across GPUs; a Mac number within the gate
 
 ## Log
 
-(the Mac's results go here: chip, each command's outcome and numbers, anything that failed and why)
+### 2026-12-08, Apple M2, 16 GB (macOS 13, the Mac's first build of this branch)
+
+**Build.** `bash build.sh featurise af3 ef2` (then `af2 bioemu2`) compiled 306dd74 with cpp/ at 0356327 unchanged -
+no fix was needed anywhere.
+
+**`python3 af3/gate.py --only=opendde_v2`** - folds. Weights fetched on the first run (`opendde_v2.int8.bin.zst`,
+749 MB).
+
+| case | M2 (Metal) | A100 (CUDA) |
+|---|---|---|
+| `opendde_v2-6mrr` | 0.944 A, pLDDT 87.88, pTM 0.8452, 15.4 s | 1.869 A, 86.87, 0.8316 |
+
+Recorded with `--write` in `af3/gate-baseline.m2.json` (the one file this commit changes besides this note). A second
+run reproduced it to the digit.
+
+**`python3 af3/gate.py`** (all) - every case that can run here holds this chip's baseline: protenix2, boltz2,
+intellifold2, rosettafold3, openbind0, opendde, opendde_v2, mol1, boltz2-5caj-template, chai1-6mrr and
+chai1-6mrr-gol-sep3. So the cpp/ move (one dialect table) changed no other family's fold on Metal either. The nine
+`af3-*` cases FAILED as they always do on this Mac - `model-af3-int5 holds no *.bin.zst and no manifest.json`:
+AlphaFold 3's weights are not on this machine (its terms were not accepted here), so those are not run, not broken.
+
+**`python3 ef2/gate.py`** - all eight fold cases `ok` against the M2 baseline, and the served arm bit-identical
+(rms 0.0000 A on all nine served folds). 🔴 This gate folds `ef2-fast-600m` only: it does not touch ESMFold2.1, so it
+says nothing about the int8 blobs or `ef2/main.mm`'s `.int8` read. That is covered by the worker run below.
+
+**`python3 tools/check-native-worker.py --offline --no-af3`** - from a LocalFold worktree of `main` (016bebd4) with
+`metal/` pointing at this checkout. IN PROGRESS when this was written; its outcome is appended below. The worker
+fetched `af3am-opendde_v2` into `~/.cache/localfold` by itself. This Mac's cache holds the float32
+`af3am-esmfold2_1/esmfold2_1.bin.zst` (868 MB), so its first ef2.1 case is the cache move the note asks about.
+
+**Not done yet:** OpenDDE-v2's peak memory and where its fit check refuses on 16 GB (one GPU job at a time here, and
+the worker run holds the GPU).
+
