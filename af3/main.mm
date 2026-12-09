@@ -338,7 +338,9 @@ int foldInput(const std::string& dir, Options o) {
       if (many) {
         std::string path = o.out == "/dev/null" ? o.out
           : stem + (seeds.size() > 1 ? "_seed" + std::to_string(sd) : std::string()) + "_sample" + std::to_string(sk) + ext;
-        auto order = writeStructure(path, xk, ck.plddt.data());
+        std::vector<size_t> order;
+        try { order = writeStructure(path, xk, ck.plddt.data()); }        // (writeCif throws on a file it cannot open)
+        catch (const std::exception& e) { die("%s", e.what()); }
         if (path != "/dev/null") writeConfidenceFiles(path, order, n, dense, ck, contact, score, ss);
         printf("  seed %llu sample %d: mean pLDDT %.2f  pTM %.4f  ipTM %.4f  ranking %.4f -> %s\n", (unsigned long long)sd, sk,
                ck.meanPlddt, ck.ptm, ck.iptm, score, path.c_str());
@@ -359,13 +361,15 @@ int foldInput(const std::string& dir, Options o) {
   freeTrunk(t);
   }
   if (many && o.out != "/dev/null") {
-    FILE* rf = fopen((stem + "_ranking_scores.csv").c_str(), "w");
+    FILE* rf = openOut(stem + "_ranking_scores.csv");
     fprintf(rf, "seed,sample,ranking_score\n");
     for (auto& r : ranking) fprintf(rf, "%s\n", r.c_str());
     fclose(rf);
     printf("  best: seed %llu sample %d\n", (unsigned long long)bestSeed, bestSample);
   }
-  auto order = writeStructure(o.out, bestX, best.plddt.data());
+  std::vector<size_t> order;
+  try { order = writeStructure(o.out, bestX, best.plddt.data()); }
+  catch (const std::exception& e) { die("%s", e.what()); }
   if (o.out != "/dev/null") writeConfidenceFiles(o.out, order, n, dense, best, bestContact, bestScore, bestS);
   printf("mean pLDDT %.2f  pTM %.4f  ipTM %.4f  -> %s\n", best.meanPlddt, best.ptm, best.iptm, o.out.c_str());
   printf("fold: trunk %.1f ms (%d passes), diffusion %.1f ms (%d steps x %d), confidence %.1f ms, total %.1f ms\n", trunkMs,

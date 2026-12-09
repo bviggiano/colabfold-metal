@@ -19,6 +19,9 @@
 namespace mt {
 
 [[noreturn]] void die(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+// an output file opened, or the job ended naming it and the reason (die: a served job still writes its .done) - an
+// unchecked fopen handed fprintf a null and crashed the server (colabfold-cuda's openOut, #6)
+FILE* openOut(const std::string& path, const char* mode = "w");
 
 // ---------------------------------------------------------------- memory
 void* alloc(size_t bytes);                  // zero-filled

@@ -21,6 +21,7 @@ struct HostModel {        // what scores.cuh reads off `M`: the input's bytes on
   const float* f(const std::string& k) const { return mt::M.hostF(k); }
   double meta(const std::string& k) const { return mt::M.meta(k); }
   bool flag(const std::string& k) const { return mt::M.meta(k, 0) != 0; }
+  bool has(const std::string& k) const { return mt::M.has(k); }
 };
 HostModel M;
 std::string DATA_DIR;
@@ -39,7 +40,7 @@ std::vector<size_t> writePdb(const std::string& path, const std::vector<float>& 
   if (x.size() < atomSlots * 3) die("the structure to write has %zu coordinates where %zu atom slots want %zu", x.size(), atomSlots, atomSlots * 3);
   std::ifstream tf(DATA_DIR + "/template.pdb");
   if (tf) {
-    FILE* f = fopen(path.c_str(), "w");
+    FILE* f = mt::openOut(path);
     std::string line;
     while (std::getline(tf, line)) {
       if (line.size() >= 66 && (!line.compare(0, 4, "ATOM") || !line.compare(0, 6, "HETATM"))) {
@@ -63,7 +64,7 @@ std::vector<size_t> writePdb(const std::string& path, const std::vector<float>& 
   const int* aatype = M.i("batch.aatype"); const int* names = M.i("batch.refAtomNameChars");
   const int* elem = M.i("batch.refElement"); const float* mask = M.f("batch.predDenseAtomMask");
   const int* chain = M.i("batch.asymId"); const int* resIdx = M.i("batch.residueIndex");
-  FILE* f = fopen(path.c_str(), "w");
+  FILE* f = mt::openOut(path);
   int serial = 1;
   for (int t = 0; t < n; ++t)
     for (int a = 0; a < dense; ++a) {
@@ -121,7 +122,7 @@ void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& ord
   j += "],\n \"token_res_ids\": [";
   for (int i = 0; i < n; ++i) { if (i) j += ", "; j += std::to_string(res[i]); }
   j += "]}\n";
-  FILE* f = fopen((stem + "_confidences.json").c_str(), "w");
+  FILE* f = mt::openOut(stem + "_confidences.json");
   fwrite(j.data(), 1, j.size(), f);
   fclose(f);
   std::vector<int> chains;
@@ -138,7 +139,7 @@ void writeConfidences(const std::string& pdbPath, const std::vector<size_t>& ord
   else { cs.pair.assign((size_t)nc * nc, NAN); cs.ptm.assign(nc, NAN); cs.iptm.assign(nc, NAN); }
   const std::vector<double>& chainPtm = cs.ptm; const std::vector<double>& chainIptm = cs.iptm; const std::vector<double>& pairIptm = cs.pair;
   auto numOut = [](FILE* f, double v) { if (std::isfinite(v)) fprintf(f, "%.2f", v); else fprintf(f, "null"); };
-  f = fopen((stem + "_summary_confidences.json").c_str(), "w");
+  f = mt::openOut(stem + "_summary_confidences.json");
   fprintf(f, "{\n  \"chain_ids\": [");
   for (int i = 0; i < n; ++i) fprintf(f, "%s\"%s\"", i ? ", " : "", chainId(asym[i]).c_str());
   fprintf(f, "],\n");

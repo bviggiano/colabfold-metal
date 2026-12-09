@@ -72,3 +72,47 @@ Commit as `sokrypton <so3@mit.edu>`. Credit reporters with their Co-Authored-By 
 - Kieran Didi `<58345129+kierandidi@users.noreply.github.com>`;
 - Dominik Handler `<12491961+dominik-handler@users.noreply.github.com>`;
 - Akito Shima `<86416929+asuq@users.noreply.github.com>`.
+
+## Log
+
+### 2026-12-09, Apple M2, 16 GB (macOS 13)
+
+**Built and gated; not merged to `main`.** `cpp` moved to d33930c; `bash build.sh featurise af3 af2 ef2 bioemu2 rfd4p` builds.
+
+- **The one build error** was `scores.cuh` asking `M.has("batch.outputAsymId")` of `af3/output.mm`'s host shim, which had
+  no `has`. The shim gained one (`mt::M.has`). Nothing else Metal calls moved: `writeStructure` still goes through
+  `scores.cuh`, which now includes `structure.h` itself.
+- **Write failures.** Metal's `die` already does what `lfExit` does: it writes a served job's `.done` before `_exit`.
+  - `mt::openOut(path, mode)` in `core/` opens the file or dies with `cannot write <path>: <reason>`. It replaces every
+    unchecked output `fopen` in `af3/output.mm` (PDB and both confidence files), `af3/main.mm` (ranking CSV),
+    `ef2/output.mm` (all three) and `rfd4p/output.mm:212`.
+  - Both `writeStructure` calls in `af3/main.mm` are wrapped. A `writeCif` throw dies with its message.
+  - The message reads `localfold-metal: <what>` (Metal's prefix), not CUDA's `Error: <what>`.
+- **AF3 gate:** every case this Mac can run holds its M2 baseline to the digit. That covers the seven models plus
+  opendde_v2 and mol1 on 6MRR, `boltz2-5caj-template`, `chai1-6mrr` and `chai1-6mrr-gol-sep3`.
+  - The nine `af3-*` cases (kitchen sink and `af3-1brs-template` among them) are not run, because AlphaFold 3's terms
+    are not accepted here.
+  - So the kitchen-sink move (84.04 -> 84.86) is **not reproduced on the Mac**, and no baseline was re-recorded.
+  - Nothing else moved, so no `--write`.
+- **AF2 gate:** all seven cases and both served arms pass. **ESMFold2 gate:** all eight cases and the served arm pass.
+  **BioEmu2:** Metal has no `bioemu2/gate.py`, so nothing was run.
+- **Chai-1, 1BRS A + D, the crystal as a template on each chain:** it folds.
+
+  | run | pLDDT | pTM | ipTM | complex CA RMSD |
+  |---|---:|---:|---:|---:|
+  | with templates | 93.92 | 0.9436 | 0.9278 | 0.816 A |
+  | no template | 93.80 | 0.9394 | 0.9226 | 0.807 A |
+  | previous build (cpp 0356327), with templates | 93.92 | 0.9436 | 0.9278 | — |
+
+  Both templates are 108/108 and 87/87 residues. Coverage is full, so the new mask is all ones and the old and new
+  builds agree. Chai-1 folds 1BRS from its sequence alone, so this target cannot show the template's effect.
+- **Writer checks:**
+  - `--out=newdir/sub/x.cif` creates both folders and writes the mmCIF and its confidence files.
+  - `--out=afile/x.cif`, where `afile` is a file, is refused before the weights load:
+    `Error: cannot create afile, the folder of afile/x.cif`.
+  - A sample path that is a directory (`--samples=2`, `y_sample1.cif` made a directory) ends the job with exit 1:
+    `cannot write s/y_sample1.cif: Is a directory`. A `.pdb` output and `cf-ef2` behave the same way.
+  - The served `.done` is `die`'s existing path. It was not exercised separately here.
+- **Not done:** mmCIF output for AF2, ESMFold2 and BioEmu2 (section 2.3, optional).
+- **Left to the user:** merging to `main` and bumping LocalFold's `metal` pointer, since pushing LocalFold `main`
+  deploys.

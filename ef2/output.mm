@@ -7,7 +7,7 @@
 void writePdb(const std::string& templatePath, const std::string& out, const std::vector<float>& x, const std::vector<float>* bfactor) {
   std::ifstream in(templatePath);
   if (!in) die("no %s (the featuriser writes it)", templatePath.c_str());
-  FILE* f = fopen(out.c_str(), "w");
+  FILE* f = mt::openOut(out);
   if (!f) die("cannot write %s", out.c_str());
   std::string line;
   while (std::getline(in, line)) {
@@ -46,7 +46,7 @@ void writeConfidences(const std::string& pdb, int T, const Confidence& conf, con
   };
   bool chains = false; for (int t = 1; t < T; ++t) chains |= asym[t] != asym[0];
   int first = *std::min_element(asym.begin(), asym.end());
-  FILE* f = fopen((stem + "_confidences.json").c_str(), "w");
+  FILE* f = mt::openOut(stem + "_confidences.json");
   if (!f) die("cannot write %s_confidences.json", stem.c_str());
   {
     std::string j = "{\"pae\": ";
@@ -62,7 +62,7 @@ void writeConfidences(const std::string& pdb, int T, const Confidence& conf, con
   for (int i = 0; i < T; ++i) fprintf(f, "%s%d", i ? ", " : "", res[i] + 1);
   fprintf(f, "]}\n");
   fclose(f);
-  f = fopen((stem + "_summary_confidences.json").c_str(), "w");
+  f = mt::openOut(stem + "_summary_confidences.json");
   if (!f) die("cannot write %s_summary_confidences.json", stem.c_str());
   // the chain-level fields as cuda/ef2 writes them - AlphaFold 3's (ptm.h) - chains in asym id order
   auto num = [&](double v) { if (std::isfinite(v)) fprintf(f, "%.4f", v); else fprintf(f, "null"); };

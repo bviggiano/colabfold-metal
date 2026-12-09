@@ -209,7 +209,7 @@ int writeStructure(const std::string& path, const Design& d) {
   // saved as a PDB loses a four-character chain id and anything past 99,999 atoms.
   const bool cif = path.size() > 4 && path.compare(path.size() - 4, 4, ".cif") == 0;
   const std::string text = cif ? rfd4p::toCif(d.records) : rfd4p::toPdb(d.records);
-  FILE* f = fopen(path.c_str(), "w");
+  FILE* f = mt::openOut(path);
   if (!f) die("cannot write %s", path.c_str());
   fwrite(text.data(), 1, text.size(), f);
   fclose(f);
