@@ -199,8 +199,11 @@ static void templateEmbedding(Trunk& t) {
                   b + 1 < nb ? P + "blocks." + num(b + 1) + ".triangleMultiplicationOutgoing.leftNormInput" : "");
     if (outer) add(act, before, pairs * Ct);
     ln(act, act, pairs, Ct, P + "outputLayerNormScale", P + "outputLayerNormOffset");     // (a row read whole before it is written)
-    if (flag("trunk.dialect.chaiTemplates") && M.has(S + "pseudoBetaMask2d"))      // chai: masked by its own coverage
-      scaleRows(act, M.f(S + "pseudoBetaMask2d"), pairs, Ct, pairs);
+    // chai: masked by template_mask_i & template_mask_j - a resolved, aligned residue both ends, the CB or not and across
+    // chains (its trunk ANDs template_input_masks with token_pair_mask only): coverageMask2d from the featuriser; an
+    // export from before it carries only the pseudo-beta mask (CB both ends, same chain). cuda af3/src/trunk.cuh is the twin.
+    if (flag("trunk.dialect.chaiTemplates") && (M.has(S + "coverageMask2d") || M.has(S + "pseudoBetaMask2d")))
+      scaleRows(act, M.f(S + (M.has(S + "coverageMask2d") ? "coverageMask2d" : "pseudoBetaMask2d")), pairs, Ct, pairs);
     add(summed, act, pairs * Ct, repeat);
   }
   // divided by template.templates, then relu: every slot for AF3, the templates PRESENT for chai-1 and boltz2 (the
