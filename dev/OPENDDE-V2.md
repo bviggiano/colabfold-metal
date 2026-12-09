@@ -103,10 +103,50 @@ AlphaFold 3's weights are not on this machine (its terms were not accepted here)
 says nothing about the int8 blobs or `ef2/main.mm`'s `.int8` read. That is covered by the worker run below.
 
 **`python3 tools/check-native-worker.py --offline --no-af3`** - from a LocalFold worktree of `main` (016bebd4) with
-`metal/` pointing at this checkout. IN PROGRESS when this was written; its outcome is appended below. The worker
-fetched `af3am-opendde_v2` into `~/.cache/localfold` by itself. This Mac's cache holds the float32
-`af3am-esmfold2_1/esmfold2_1.bin.zst` (868 MB), so its first ef2.1 case is the cache move the note asks about.
+`metal/` pointing at this checkout. First run: every case passed but one, and the page arm folded all eight models
+from the model row. After the fix below, `--only=opendde --no-page` is `native worker: ok`.
 
-**Not done yet:** OpenDDE-v2's peak memory and where its fit check refuses on 16 GB (one GPU job at a time here, and
-the worker run holds the GPU).
+| case | M2 (Metal) | A100 (CUDA) |
+|---|---|---|
+| `opendde_v2 6mrr` | 1.434 A (bar 2.0), pLDDT 88.2 | 0.682 A, 87.6 |
+| `opendde_v2 6mrr + GOL + SEP3` | **FAILED**, then 1.589 A (bar 2.5), 83 tokens, pLDDT 89.4 | 1.516 A |
+| `esmfold2.1 released 6mrr, single sequence` (int8) | 1.868 A (bar 2.5), pLDDT 76.4 | 1.624 A |
+| `chai1 6mrr` / `5caj templated` / `6mrr + GOL + SEP3` | 1.806 / 1.888 / 1.698 A | - |
+| page: `opendde_v2`, `chai1`, `ef2.1-fast` from the model row | 14.8 s, 10.9 s, 31.8 s click to result, streamed | 1.5 s, 1.3 s |
+
+(There is no `esmfold2.1-fast ... 6mrr` worker case in LocalFold 016bebd4's list on a Mac; ef2.1-fast folded through
+the page arm, pLDDT 81.7.)
+
+🔴 **THE ONE FAILURE WAS A METAL BUG, OLDER THAN THIS BRANCH, AND IT IS FIXED HERE (`core/model.cpp`, `core/model.h`).**
+`opendde_v2 6mrr + GOL + SEP3` died with `batch.bondMatrix is in two places` - through the worker only; the same job
+folds standalone (`./cf-af3 --model=opendde_v2 --sequence=... --ligands=GOL --modify=SEP@3`: pLDDT 90.45). The
+featuriser's index is clean (no name twice). The cause is `Model::swapPrefix`, which puts OpenDDE's structural batch
+(`sbatch.*`) in place of `batch.*` and back: an entry with no `batch.` twin was MOVED, and the call that swaps back
+found no `sbatch.` entry to return it to. A plain protein has `sbatch.bondMatrix` and no `batch.bondMatrix` (no bond),
+so after its fold the table held a `batch.bondMatrix` the job's index never named - `unloadInput` left it there,
+pointing into a released buffer - and the resident server's NEXT job, the first with a bond, collided with it. Plain
+OpenDDE has the same path; no gate reached it because no served OpenDDE job with a bond followed one without. CUDA
+passes this case, so its twin of the swap does not share it. `swapPrefix` now remembers what it moved and puts it back
+on the next call. After the fix: `af3/gate.py` `opendde-6mrr` and `opendde_v2-6mrr` both `ok` to the digit (1.554 /
+89.60 and 0.944 / 87.88), and the three OpenDDE worker cases pass on one server in order. The full AF3 gate was NOT
+re-run after the fix - only OpenDDE's structural path calls `swapPrefix`.
+
+**The int8 cache move** - worked as the note describes. Before: `af3am-esmfold2_1/esmfold2_1.bin.zst` (868 MB,
+float32) and its `.raw`. After the first ef2.1 job: both gone, `esmfold2_1.int8.bin.zst` (225 MB) in their place, and
+the fold ran (1.868 A). `af3am-esmfold2_1_fast` was fetched fresh as int8 (181 MB). So `ef2/main.mm`'s `.int8` read
+works on Metal for both models.
+
+**Memory** (`--mem`; this Mac keeps 11.45 GB resident). The fit check refuses, it does not crash:
+
+| input | estimate | measured peak | |
+|---|---:|---:|---|
+| 6MRR, 68 residues | - | 3.07 GB | folds (trunk 11.9 s, diffusion 6.6 s at 200 steps) |
+| 5CAJ chain A, 261 residues, single sequence | 5.35 GB | 4.75 GB | folds (trunk 143.6 s, diffusion 26.6 s, total 185 s) |
+| 783 residues (3 x 261) | 31.8 GB | - | refused: "needs about 31.8 GB ... past the 11.5 GB this Mac's GPU can keep resident" |
+| 1,566 residues | 121.0 GB | - | refused the same way |
+
+So on a 16 GB Mac OpenDDE-v2's longest input is somewhere between 261 and 783 residues (by the estimate's growth,
+about 400); the exact line was not searched. The estimate at 261 is 13% above the measured peak.
+
+**State.** This commit: the `swapPrefix` fix and this log. `cf-af3` here is built with the fix. Not merged into `main`.
 

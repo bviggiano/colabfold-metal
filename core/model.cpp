@@ -2,6 +2,7 @@
 // one buffer.
 #include "model.h"
 #include "json.h"
+#include <set>
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -172,16 +173,27 @@ void Model::unloadBundle(const std::string& prefix) {
   }
 }
 void Model::swapPrefix(const std::string& to, const std::string& from) {
-  auto swapIn = [&](auto& m) {
+  // 🔴 A MOVE IS UNDONE BY THE NEXT CALL. An entry with no `to<k>` is moved, which leaves no `from<k>` for the call
+  // that swaps back to find - so a plain protein's sbatch.bondMatrix (no batch.bondMatrix: no bond) stayed as
+  // batch.bondMatrix, a name the job's index never held: unloadInput left it in the table, pointing into a released
+  // buffer, and a resident server's next job with a bond died "batch.bondMatrix is in two places". The moved names
+  // are kept (swapMoved) and put back first.
+  auto swapIn = [&](auto& m, std::set<std::string>& moved) {
+    std::set<std::string> back; back.swap(moved);
+    for (auto& k : back) {
+      auto a = m.find(to + k);
+      if (a != m.end() && !m.count(from + k)) { m[from + k] = a->second; m.erase(a); }
+    }
     std::vector<std::string> keys;
-    for (auto& [name, v] : m) if (!name.compare(0, from.size(), from)) keys.push_back(name.substr(from.size()));
+    for (auto& [name, v] : m)
+      if (!name.compare(0, from.size(), from) && !back.count(name.substr(from.size()))) keys.push_back(name.substr(from.size()));
     for (auto& k : keys) {
       auto a = m.find(to + k), b = m.find(from + k);
-      if (a == m.end()) { m[to + k] = b->second; m.erase(b); }
+      if (a == m.end()) { m[to + k] = b->second; m.erase(b); moved.insert(k); }
       else std::swap(a->second, b->second);
     }
   };
-  swapIn(t); swapIn(metaV);
+  swapIn(t, swapMovedT); swapIn(metaV, swapMovedM);
 }
 void Model::dropFloatCopies(const std::string& prefix) {
   for (auto& [name, x] : t)

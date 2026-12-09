@@ -89,6 +89,7 @@ class Model {
   // every entry `from<k>` exchanged with `to<k>` (moved where there is no `to<k>`): one batch put in place of another
   // (OpenDDE's structural tokens: sbatch.* for batch.* and back)
   void swapPrefix(const std::string& to, const std::string& from);
+  std::set<std::string> swapMovedT, swapMovedM;     // (what the last swapPrefix moved for want of a `to<k>`: put back by the next)
   // the float32 copies of half tensors made on demand: dropped (a stage that read them is done)
   void dropFloatCopies(const std::string& prefix);
   size_t weightBytes() const { return weightHeld; }
