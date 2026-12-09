@@ -266,13 +266,22 @@ int foldMain(int argc, char** argv) {
   };
   // a folding model: an exported bundle, or af3-any-model's esmfold2/<name>.bin.zst (its shim beside it, <name>.lm.npz)
   // read as published through its generated walk (walks.inc)
+  // (with two blobs in the directory, the one .source names - core/model.cpp's findBlob picks the same - so the walk is
+  // chosen for the very file the loader then reads)
   auto blobIn = [](const std::string& dir) {
     std::string found;
     if (FILE* m = fopen((dir + "/manifest.json").c_str(), "r")) { fclose(m); return found; }
+    std::vector<std::string> all;
     if (DIR* d = opendir(dir.c_str())) {
-      while (dirent* e = readdir(d)) { std::string n = e->d_name; if (n.size() > 8 && !n.compare(n.size() - 8, 8, ".bin.zst")) found = n.substr(0, n.size() - 8); }
+      while (dirent* e = readdir(d)) { std::string n = e->d_name; if (n.size() > 8 && !n.compare(n.size() - 8, 8, ".bin.zst")) all.push_back(n); }
       closedir(d);
     }
+    std::string named;
+    if (FILE* f = fopen((dir + "/.source").c_str(), "r")) {
+      char buf[1024]; size_t k = fread(buf, 1, sizeof buf - 1, f); buf[k] = 0; fclose(f);
+      std::string url(buf); named = url.substr(url.rfind('/') + 1);
+    }
+    for (const std::string& n : all) if (all.size() == 1 || n == named) found = n.substr(0, n.size() - 8);
     return found;
   };
   if (std::string base = blobIn(foldBundle); base.empty()) M.loadBundle(foldBundle, "f", asHalf, nullptr, isSwiglu);
